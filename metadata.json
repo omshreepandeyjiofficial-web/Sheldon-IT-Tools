@@ -1,0 +1,6 @@
+{
+  "name": "Sheldon IT Tools",
+  "description": "All-in-one IT administration suite with IP/ARP range sweeping, Nmap port scanning, PCAP packet inspection, latency monitoring, SSH & ROS 2 Linux deployment, SSL/DNS/subnet utilities, and downloadable desktop installer bundle.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,564 @@
+import type { CapturedPacket, PacketLayer } from '../types';
+
+export const OFFLINE_OUI: Record<string, string> = {
+  '00:0C:29': 'VMware, Inc.',
+  '00:50:56': 'VMware, Inc.',
+  '08:00:27': 'Oracle VirtualBox',
+  '00:15:5D': 'Microsoft Hyper-V',
+  'B8:27:EB': 'Raspberry Pi Foundation',
+  'DC:A6:32': 'Raspberry Pi Trading',
+  'E4:5F:01': 'Raspberry Pi Trading',
+  '00:1B:63': 'Apple, Inc.',
+  '3C:22:FB': 'Apple, Inc.',
+  'A4:83:E7': 'Apple, Inc.',
+  'F0:18:98': 'Apple, Inc.',
+  '00:1A:2B': 'Cisco Systems',
+  '00:40:96': 'Cisco Systems',
+  'F4:CF:E2': 'Cisco Systems',
+  '00:14:22': 'Dell Inc.',
+  'D4:BE:D9': 'Dell Inc.',
+  'F8:BC:12': 'Dell Inc.',
+  '3C:D9:2B': 'Hewlett Packard',
+  '00:25:B3': 'Hewlett Packard',
+  '18:E8:29': 'Ubiquiti Networks',
+  '78:8A:20': 'Ubiquiti Networks',
+  'FC:EC:DA': 'Ubiquiti Networks',
+  '50:C7:BF': 'TP-Link Technologies',
+  'C0:25:E9': 'TP-Link Technologies',
+  '30:B5:C2': 'TP-Link Technologies',
+  '00:1E:58': 'D-Link Corporation',
+  '00:24:B2': 'NETGEAR',
+  'A0:40:A0': 'NETGEAR',
+  '00:1B:21': 'Intel Corporate',
+  'A4:C4:94': 'Intel Corporate',
+  'D8:BB:C1': 'Micro-Star INTL (MSI)',
+  '2C:F0:5D': 'Micro-Star INTL (MSI)',
+  '04:D4:C4': 'ASUSTek COMPUTER',
+  '74:DA:38': 'Edimax Technology',
+  '48:B0:2D': 'NVIDIA Corporation',
+};
+
+export function lookupMacVendor(mac: string): string {
+  if (!mac || mac === 'N/A' || mac === 'Unknown') return 'Unknown';
+  const prefix = mac.toUpperCase().replace(/-/g, ':').slice(0, 8);
+  return OFFLINE_OUI[prefix] ?? 'Unknown Vendor';
+}
+
+export function ipv4ToInt(ip: string): number {
+  const trimmed = ip.trim();
+  const parts = trimmed.split('.');
+  if (parts.length !== 4) {
+    throw new Error(`Invalid IPv4 address: ${ip}`);
+  }
+  let out = 0;
+  for (const part of parts) {
+    if (!/^\d{1,3}$/.test(part)) {
+      throw new Error(`Invalid IPv4 octet "${part}" in ${ip}`);
+    }
+    const num = Number(part);
+    if (num < 0 || num > 255) {
+      throw new Error(`Octet out of range (${num}) in ${ip}`);
+    }
+    out = (out * 256) + num;
+  }
+  return out >>> 0;
+}
+
+export function intToIpv4(num: number): string {
+  const v = num >>> 0;
+  return `${(v >>> 24) & 255}.${(v >>> 16) & 255}.${(v >>> 8) & 255}.${v & 255}`;
+}
+
+export function expandIpTargets(textOrStart: string, endIp = ''): string[] {
+  const MAX_HOSTS = 4096;
+  if (endIp.trim()) {
+    const start = ipv4ToInt(textOrStart);
+    const end = ipv4ToInt(endIp);
+    if (start > end) {
+      throw new Error('Start IP must be less than or equal to End IP.');
+    }
+    const count = end - start + 1;
+    if (count > MAX_HOSTS) {
+      throw new Error(`Range contains ${count.toLocaleString()} IPs. Browser preview caps sweeps at ${MAX_HOSTS.toLocaleString()} hosts.`);
+    }
+    const out: string[] = [];
+    for (let i = start; i <= end; i += 1) {
+      out.push(intToIpv4(i));
+    }
+    return out;
+  }
+
+  const raw = textOrStart.trim();
+  if (!raw) throw new Error('Enter a CIDR block, IP range, or single IP address.');
+
+  if (raw.includes('-')) {
+    const [leftRaw, rightRaw] = raw.split('-', 2);
+    const left = leftRaw.trim();
+    let right = rightRaw.trim();
+    if (!right.includes('.')) {
+      const prefix = left.slice(0, left.lastIndexOf('.'));
+      right = `${prefix}.${right}`;
+    }
+    return expandIpTargets(left, right);
+  }
+
+  if (raw.includes('/')) {
+    const [ipPart, prefixPart] = raw.split('/');
+    const prefix = Number(prefixPart);
+    if (!Number.isInteger(prefix) || prefix < 0 || prefix > 32) {
+      throw new Error(`Invalid CIDR prefix: /${prefixPart}`);
+    }
+    const baseInt = ipv4ToInt(ipPart);
+    const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
+    const network = (baseInt & mask) >>> 0;
+    const size = Math.pow(2, 32 - prefix);
+    if (size > MAX_HOSTS) {
+      throw new Error(`Subnet /${prefix} contains ${size.toLocaleString()} addresses. Use /20 or smaller in the browser.`);
+    }
+    if (prefix === 32) return [intToIpv4(network)];
+    if (prefix === 31) return [intToIpv4(network), intToIpv4(network + 1)];
+    const out: string[] = [];
+    for (let i = 1; i < size - 1; i += 1) {
+      out.push(intToIpv4(network + i));
+    }
+    return out;
+  }
+
+  return [intToIpv4(ipv4ToInt(raw))];
+}
+
+export interface SubnetInfo {
+  cidr: string;
+  networkAddress: string;
+  broadcastAddress: string;
+  netmask: string;
+  wildcardMask: string;
+  firstUsable: string;
+  lastUsable: string;
+  totalAddresses: number;
+  usableHosts: number;
+  ipClass: string;
+  binaryMask: string;
+}
+
+export function calculateSubnet(input: string): SubnetInfo {
+  const raw = input.trim();
+  const [ipStr, prefixStr] = raw.includes('/') ? raw.split('/') : [raw, '24'];
+  const prefix = Number(prefixStr);
+  if (!Number.isInteger(prefix) || prefix < 0 || prefix > 32) {
+    throw new Error('CIDR prefix must be an integer between 0 and 32.');
+  }
+  const ipInt = ipv4ToInt(ipStr);
+  const maskInt = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
+  const wildcardInt = (~maskInt) >>> 0;
+  const networkInt = (ipInt & maskInt) >>> 0;
+  const broadcastInt = (networkInt | wildcardInt) >>> 0;
+  const totalAddresses = Math.pow(2, 32 - prefix);
+  const usableHosts = prefix >= 31 ? totalAddresses : Math.max(0, totalAddresses - 2);
+  const firstOctet = (ipInt >>> 24) & 255;
+  const ipClass =
+    firstOctet < 128 ? 'Class A' : firstOctet < 192 ? 'Class B' : firstOctet < 224 ? 'Class C' : firstOctet < 240 ? 'Class D (Multicast)' : 'Class E (Reserved)';
+
+  const binaryMask = [24, 16, 8, 0]
+    .map((shift) => ((maskInt >>> shift) & 255).toString(2).padStart(8, '0'))
+    .join('.');
+
+  return {
+    cidr: `${intToIpv4(networkInt)}/${prefix}`,
+    networkAddress: intToIpv4(networkInt),
+    broadcastAddress: intToIpv4(broadcastInt),
+    netmask: intToIpv4(maskInt),
+    wildcardMask: intToIpv4(wildcardInt),
+    firstUsable: prefix >= 31 ? intToIpv4(networkInt) : intToIpv4(networkInt + 1),
+    lastUsable: prefix >= 31 ? intToIpv4(broadcastInt) : intToIpv4(broadcastInt - 1),
+    totalAddresses,
+    usableHosts,
+    ipClass,
+    binaryMask,
+  };
+}
+
+export function formatHexDump(bytes: Uint8Array): string {
+  const lines: string[] = [];
+  for (let offset = 0; offset < bytes.length; offset += 16) {
+    const slice = bytes.slice(offset, offset + 16);
+    const hexParts: string[] = [];
+    const asciiParts: string[] = [];
+    for (let i = 0; i < 16; i += 1) {
+      if (i < slice.length) {
+        const b = slice[i];
+        hexParts.push(b.toString(16).padStart(2, '0'));
+        asciiParts.push(b >= 32 && b <= 126 ? String.fromCharCode(b) : '.');
+      } else {
+        hexParts.push('  ');
+      }
+      if (i === 7) hexParts.push('');
+    }
+    lines.push(`${offset.toString(16).padStart(4, '0')}  ${hexParts.join(' ')}  |${asciiParts.join('')}|`);
+  }
+  return lines.join('\n');
+}
+
+function formatMac(bytes: Uint8Array, offset: number): string {
+  return Array.from(bytes.slice(offset, offset + 6))
+    .map((b) => b.toString(16).padStart(2, '0').toUpperCase())
+    .join(':');
+}
+
+function formatIp(bytes: Uint8Array, offset: number): string {
+  return `${bytes[offset]}.${bytes[offset + 1]}.${bytes[offset + 2]}.${bytes[offset + 3]}`;
+}
+
+export function dissectEthernetFrame(id: number, timestamp: string, raw: Uint8Array): CapturedPacket {
+  const layers: PacketLayer[] = [];
+  let source = 'L2';
+  let destination = 'L2';
+  let protocol = 'ETH';
+  let info = `Ethernet Frame (${raw.length} bytes)`;
+
+  if (raw.length >= 14) {
+    const dstMac = formatMac(raw, 0);
+    const srcMac = formatMac(raw, 6);
+    const etherType = (raw[12] << 8) | raw[13];
+    const ethTypeHex = `0x${etherType.toString(16).padStart(4, '0')}`;
+    source = srcMac;
+    destination = dstMac;
+    layers.push({
+      name: 'Ethernet II',
+      bytes: 14,
+      fields: [
+        { key: 'Destination', value: `${dstMac} (${lookupMacVendor(dstMac)})` },
+        { key: 'Source', value: `${srcMac} (${lookupMacVendor(srcMac)})` },
+        { key: 'Type', value: etherType === 0x0800 ? `IPv4 (${ethTypeHex})` : etherType === 0x0806 ? `ARP (${ethTypeHex})` : ethTypeHex },
+      ],
+    });
+
+    if (etherType === 0x0806 && raw.length >= 42) {
+      const oper = (raw[20] << 8) | raw[21];
+      const sha = formatMac(raw, 22);
+      const spa = formatIp(raw, 28);
+      const tha = formatMac(raw, 32);
+      const tpa = formatIp(raw, 38);
+      source = spa;
+      destination = tpa;
+      protocol = 'ARP';
+      info = oper === 1 ? `Who has ${tpa}? Tell ${spa}` : `${spa} is at ${sha}`;
+      layers.push({
+        name: 'Address Resolution Protocol (ARP)',
+        bytes: 28,
+        fields: [
+          { key: 'Opcode', value: oper === 1 ? 'request (1)' : `reply (${oper})` },
+          { key: 'Sender MAC', value: sha },
+          { key: 'Sender IP', value: spa },
+          { key: 'Target MAC', value: tha },
+          { key: 'Target IP', value: tpa },
+        ],
+      });
+    } else if (etherType === 0x0800 && raw.length >= 34) {
+      const ihl = (raw[14] & 0x0f) * 4;
+      const ttl = raw[22];
+      const ipProto = raw[23];
+      const srcIp = formatIp(raw, 26);
+      const dstIp = formatIp(raw, 30);
+      source = srcIp;
+      destination = dstIp;
+      const ipTotalLen = (raw[16] << 8) | raw[17];
+      layers.push({
+        name: 'Internet Protocol Version 4',
+        bytes: ihl,
+        fields: [
+          { key: 'Source Address', value: srcIp },
+          { key: 'Destination Address', value: dstIp },
+          { key: 'Header Length', value: `${ihl} bytes` },
+          { key: 'Total Length', value: String(ipTotalLen) },
+          { key: 'TTL', value: String(ttl) },
+          { key: 'Protocol', value: ipProto === 6 ? 'TCP (6)' : ipProto === 17 ? 'UDP (17)' : ipProto === 1 ? 'ICMP (1)' : String(ipProto) },
+        ],
+      });
+
+      const l4 = 14 + ihl;
+      if (ipProto === 6 && raw.length >= l4 + 20) {
+        const sport = (raw[l4] << 8) | raw[l4 + 1];
+        const dport = (raw[l4 + 2] << 8) | raw[l4 + 3];
+        const seq = ((raw[l4 + 4] << 24) | (raw[l4 + 5] << 16) | (raw[l4 + 6] << 8) | raw[l4 + 7]) >>> 0;
+        const flagsByte = raw[l4 + 13];
+        const flagNames: string[] = [];
+        if (flagsByte & 0x02) flagNames.push('SYN');
+        if (flagsByte & 0x10) flagNames.push('ACK');
+        if (flagsByte & 0x01) flagNames.push('FIN');
+        if (flagsByte & 0x04) flagNames.push('RST');
+        if (flagsByte & 0x08) flagNames.push('PSH');
+        protocol = dport === 443 || sport === 443 ? 'TLS' : dport === 22 || sport === 22 ? 'SSH' : dport === 80 || sport === 80 ? 'HTTP' : 'TCP';
+        info = `${sport} -> ${dport} [${flagNames.join(', ') || 'DATA'}] Seq=${seq} Len=${Math.max(0, raw.length - l4 - 20)}`;
+        layers.push({
+          name: 'Transmission Control Protocol',
+          bytes: Math.min(20, raw.length - l4),
+          fields: [
+            { key: 'Source Port', value: String(sport) },
+            { key: 'Destination Port', value: String(dport) },
+            { key: 'Sequence Number', value: String(seq) },
+            { key: 'Flags', value: flagNames.join(', ') || 'None' },
+          ],
+        });
+      } else if (ipProto === 17 && raw.length >= l4 + 8) {
+        const sport = (raw[l4] << 8) | raw[l4 + 1];
+        const dport = (raw[l4 + 2] << 8) | raw[l4 + 3];
+        const udpLen = (raw[l4 + 4] << 8) | raw[l4 + 5];
+        protocol = dport === 53 || sport === 53 ? 'DNS' : 'UDP';
+        info = `${sport} -> ${dport} Len=${Math.max(0, udpLen - 8)}`;
+        layers.push({
+          name: 'User Datagram Protocol',
+          bytes: 8,
+          fields: [
+            { key: 'Source Port', value: String(sport) },
+            { key: 'Destination Port', value: String(dport) },
+            { key: 'Length', value: String(udpLen) },
+          ],
+        });
+      } else if (ipProto === 1 && raw.length >= l4 + 4) {
+        const type = raw[l4];
+        const code = raw[l4 + 1];
+        protocol = 'ICMP';
+        info = type === 8 ? 'Echo (ping) request' : type === 0 ? 'Echo (ping) reply' : `Type ${type} Code ${code}`;
+        layers.push({
+          name: 'Internet Control Message Protocol',
+          bytes: raw.length - l4,
+          fields: [
+            { key: 'Type', value: `${type} (${type === 8 ? 'Echo Request' : type === 0 ? 'Echo Reply' : 'Other'})` },
+            { key: 'Code', value: String(code) },
+          ],
+        });
+      }
+    }
+  }
+
+  return {
+    id,
+    timestamp,
+    source,
+    destination,
+    protocol,
+    length: raw.length,
+    info,
+    rawBytes: raw,
+    layers,
+  };
+}
+
+export function parsePcapBuffer(buffer: ArrayBuffer): CapturedPacket[] {
+  const view = new DataView(buffer);
+  if (buffer.byteLength < 24) {
+    throw new Error('File is too small to be a valid .pcap capture.');
+  }
+  const magic = view.getUint32(0, true);
+  let littleEndian = true;
+  if (magic === 0xa1b2c3d4 || magic === 0xa1b23c4d) {
+    littleEndian = true;
+  } else if (magic === 0xd4c3b2a1 || magic === 0x4d3cb2a1) {
+    littleEndian = false;
+  } else {
+    throw new Error('Unsupported capture header. Please upload a standard libpcap (.pcap) file.');
+  }
+
+  const packets: CapturedPacket[] = [];
+  let offset = 24;
+  let index = 1;
+  while (offset + 16 <= buffer.byteLength && index <= 2000) {
+    const tsSec = view.getUint32(offset, littleEndian);
+    const tsUsec = view.getUint32(offset + 4, littleEndian);
+    const inclLen = view.getUint32(offset + 8, littleEndian);
+    offset += 16;
+    if (offset + inclLen > buffer.byteLength) break;
+    const raw = new Uint8Array(buffer.slice(offset, offset + inclLen));
+    const ts = `${tsSec}.${String(tsUsec).padStart(6, '0').slice(0, 3)}`;
+    packets.push(dissectEthernetFrame(index, ts, raw));
+    offset += inclLen;
+    index += 1;
+  }
+  return packets;
+}
+
+export function exportPcapBuffer(packets: CapturedPacket[]): ArrayBuffer {
+  const totalPayload = packets.reduce((sum, p) => sum + 16 + p.rawBytes.length, 0);
+  const buffer = new ArrayBuffer(24 + totalPayload);
+  const view = new DataView(buffer);
+  const out = new Uint8Array(buffer);
+
+  // Global libpcap header (little-endian, v2.4, Ethernet linktype=1)
+  view.setUint32(0, 0xa1b2c3d4, true);
+  view.setUint16(4, 2, true);
+  view.setUint16(6, 4, true);
+  view.setInt32(8, 0, true);
+  view.setUint32(12, 0, true);
+  view.setUint32(16, 65535, true);
+  view.setUint32(20, 1, true);
+
+  let offset = 24;
+  const nowSec = Math.floor(Date.now() / 1000);
+  packets.forEach((pkt, i) => {
+    view.setUint32(offset, nowSec + Math.floor(i / 4), true);
+    view.setUint32(offset + 4, (i % 4) * 250000, true);
+    view.setUint32(offset + 8, pkt.rawBytes.length, true);
+    view.setUint32(offset + 12, pkt.rawBytes.length, true);
+    out.set(pkt.rawBytes, offset + 16);
+    offset += 16 + pkt.rawBytes.length;
+  });
+
+  return buffer;
+}
+
+export function buildSyntheticFrame(
+  srcIp: string,
+  dstIp: string,
+  proto: 'TCP' | 'UDP' | 'ICMP' | 'ARP',
+  srcPort = 52411,
+  dstPort = 443,
+  syn = true
+): Uint8Array {
+  const ipBytes = (ip: string) => ip.split('.').map((n) => Number(n) & 255);
+  const srcMac = [0x00, 0x50, 0x56, 0x8a, 0x11, 0x42];
+  const dstMac = proto === 'ARP' ? [0xff, 0xff, 0xff, 0xff, 0xff, 0xff] : [0x18, 0xe8, 0x29, 0x44, 0x0c, 0x91];
+
+  if (proto === 'ARP') {
+    const arr = new Uint8Array(42);
+    arr.set(dstMac, 0);
+    arr.set(srcMac, 6);
+    arr[12] = 0x08;
+    arr[13] = 0x06;
+    arr[15] = 0x01; // Ethernet
+    arr[16] = 0x08;
+    arr[17] = 0x00; // IPv4
+    arr[18] = 6;
+    arr[19] = 4;
+    arr[21] = 1; // request
+    arr.set(srcMac, 22);
+    arr.set(ipBytes(srcIp), 28);
+    arr.set(ipBytes(dstIp), 38);
+    return arr;
+  }
+
+  const l4Len = proto === 'TCP' ? 20 : 8;
+  const totalIp = 20 + l4Len;
+  const arr = new Uint8Array(14 + totalIp);
+  arr.set(dstMac, 0);
+  arr.set(srcMac, 6);
+  arr[12] = 0x08;
+  arr[13] = 0x00;
+  arr[14] = 0x45;
+  arr[16] = (totalIp >> 8) & 255;
+  arr[17] = totalIp & 255;
+  arr[22] = 64;
+  arr[23] = proto === 'TCP' ? 6 : proto === 'UDP' ? 17 : 1;
+  arr.set(ipBytes(srcIp), 26);
+  arr.set(ipBytes(dstIp), 30);
+
+  if (proto === 'TCP') {
+    arr[34] = (srcPort >> 8) & 255;
+    arr[35] = srcPort & 255;
+    arr[36] = (dstPort >> 8) & 255;
+    arr[37] = dstPort & 255;
+    arr[47] = syn ? 0x02 : 0x10;
+  } else if (proto === 'UDP') {
+    arr[34] = (srcPort >> 8) & 255;
+    arr[35] = srcPort & 255;
+    arr[36] = (dstPort >> 8) & 255;
+    arr[37] = dstPort & 255;
+    arr[38] = 0;
+    arr[39] = 16;
+  } else {
+    arr[34] = syn ? 8 : 0;
+    arr[35] = 0;
+  }
+  return arr;
+}
+
+export function buildWolMagicPacket(mac: string): { cleanMac: string; hexLines: string; byteLength: number } {
+  const clean = mac.replace(/[^0-9a-fA-F]/g, '').toUpperCase();
+  if (clean.length !== 12) {
+    throw new Error('MAC address must contain exactly 12 hexadecimal characters (e.g. AA:BB:CC:DD:EE:FF).');
+  }
+  const fullHex = 'FF'.repeat(6) + clean.repeat(16);
+  const bytes = fullHex.match(/.{2}/g) ?? [];
+  const lines: string[] = [];
+  for (let i = 0; i < bytes.length; i += 16) {
+    lines.push(`${i.toString(16).padStart(4, '0')}  ${bytes.slice(i, i + 16).join(' ')}`);
+  }
+  return {
+    cleanMac: clean.match(/.{2}/g)?.join(':') ?? mac,
+    hexLines: lines.join('\n'),
+    byteLength: bytes.length,
+  };
+}
+
+export function generatePassword(length: number, includeSymbols: boolean, includeNumbers: boolean): string {
+  let alphabet = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ';
+  if (includeNumbers) alphabet += '23456789';
+  if (includeSymbols) alphabet += '!@#$%^&*()-_=+[]{}?';
+  const buf = new Uint32Array(length);
+  crypto.getRandomValues(buf);
+  let out = '';
+  for (let i = 0; i < length; i += 1) {
+    out += alphabet[buf[i] % alphabet.length];
+  }
+  return out;
+}
+
+export function downloadTextFile(filename: string, content: string, mimeType = 'text/plain;charset=utf-8') {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+export function downloadBinaryFile(filename: string, buffer: ArrayBuffer, mimeType = 'application/octet-stream') {
+  const blob = new Blob([buffer], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+export function escapeHtml(str: string): string {
+  return str
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+export function csvCell(value: string | number): string {
+  const s = String(value);
+  const neutralized = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+  return `"${neutralized.replaceAll('"', '""')}"`;
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let val = bytes / 1024;
+  let i = 0;
+  while (val >= 1024 && i < units.length - 1) {
+    val /= 1024;
+    i += 1;
+  }
+  return `${val.toFixed(1)} ${units[i]}`;
+}
+
+export function formatUptime(seconds: number): string {
+  const d = Math.floor(seconds / 86400);
+  const h = Math.floor((seconds % 86400) / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  if (d > 0) return `${d}d ${h}h ${m}m`;
+  if (h > 0) return `${h}h ${m}m`;
+  return `${m}m`;
+}
