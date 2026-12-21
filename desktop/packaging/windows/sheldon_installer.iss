@@ -14,7 +14,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
 
 [Files]
-Source: "..\..\dist\SheldonITTools\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\dist\SheldonITTools\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: ".\prereqs\nmap-setup.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
 Source: ".\prereqs\npcap-setup.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
 

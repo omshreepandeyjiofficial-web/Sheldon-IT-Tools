@@ -7,7 +7,7 @@ interface DashboardViewProps {
   telemetry: TelemetryData | null;
   discoveredCount: number;
   onNavigate: (id: ModuleId) => void;
-  onDownloadBundle: () => void;
+  onExportScanData: (fmt: 'csv' | 'json' | 'html') => void;
 }
 
 const MODULES: Array<{ id: ModuleId; title: string; summary: string; detail: string }> = [
@@ -49,7 +49,7 @@ const MODULES: Array<{ id: ModuleId; title: string; summary: string; detail: str
   },
 ];
 
-export function DashboardView({ telemetry, discoveredCount, onNavigate, onDownloadBundle }: DashboardViewProps) {
+export function DashboardView({ telemetry, discoveredCount, onNavigate, onExportScanData }: DashboardViewProps) {
   const cpuLoadPct = telemetry
     ? Math.min(100, Math.round((telemetry.loadAvg[0] / Math.max(1, telemetry.cpuCount)) * 100))
     : 0;
@@ -66,18 +66,32 @@ export function DashboardView({ telemetry, discoveredCount, onNavigate, onDownlo
             </h1>
             <p className="text-sm text-[#8fa3b8] leading-relaxed">
               Sweep IP ranges, inspect live TLS certificates and DNS records, dissect real .pcap captures,
-              and generate ROS 2 or offline Linux deployment bundles from one console.
+              and generate ROS 2 or offline Linux deployment scripts from one console.
             </p>
           </div>
-          <div className="flex items-center gap-3 shrink-0">
-            <button
-              type="button"
-              onClick={onDownloadBundle}
-              className="inline-flex items-center gap-2 rounded-md bg-[#10d9a3] px-4 py-2 text-sm font-semibold text-[#061310] hover:bg-[#23ecb6] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Download className="w-4 h-4" />
-              Download Desktop ZIP
-            </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {discoveredCount > 0 ? (
+              (['csv', 'json', 'html'] as const).map((fmt) => (
+                <button
+                  key={fmt}
+                  type="button"
+                  onClick={() => onExportScanData(fmt)}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-[#234d42] bg-[#102624] px-3.5 py-2 text-xs font-semibold uppercase text-[#10d9a3] hover:bg-[#10d9a3] hover:text-[#061310] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Export {fmt}
+                </button>
+              ))
+            ) : (
+              <button
+                type="button"
+                onClick={() => onNavigate('ip-sweeper')}
+                className="inline-flex items-center gap-2 rounded-md bg-[#10d9a3] px-4 py-2 text-sm font-semibold text-[#061310] hover:bg-[#23ecb6] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Start IP Sweep
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </div>
       </section>

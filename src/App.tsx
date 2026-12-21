@@ -3,9 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  ChevronDown,
   Download,
   LayoutDashboard,
   Menu,
@@ -18,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import type { DiscoveredHost, ModuleId, TelemetryData } from './types';
+import { csvCell, downloadTextFile, escapeHtml } from './utils/network';
 import { DashboardView } from './components/DashboardView';
 import { IPSweeperView } from './components/IPSweeperView';
 import { NmapView } from './components/NmapView';
@@ -35,7 +37,7 @@ const NAV_ITEMS: Array<{ id: ModuleId; label: string; icon: React.ComponentType<
   { id: 'ping-monitor', label: 'Ping Monitor', icon: Activity },
   { id: 'ssh-deployer', label: 'SSH & ROS 2', icon: Terminal },
   { id: 'toolkit', label: 'Admin Toolkit', icon: Wrench },
-  { id: 'packages', label: 'Desktop ZIP & CI', icon: Package },
+  { id: 'packages', label: 'Installers', icon: Package },
 ];
 
 export default function App() {
@@ -49,7 +51,9 @@ export default function App() {
   const [wolMac, setWolMac] = useState('');
   const [scanActive, setScanActive] = useState(false);
   const [scanLabel, setScanLabel] = useState('Ready');
-  const [downloadNotice, setDownloadNotice] = useState('');
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [exportNotice, setExportNotice] = useState('');
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -73,31 +77,49 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
+        setExportMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, []);
+
   const handleScanState = useCallback((isRunning: boolean, label: string) => {
     setScanActive(isRunning);
     setScanLabel(label);
   }, []);
 
-  const handleDownloadBundle = async () => {
-    setDownloadNotice('Preparing ZIP...');
-    try {
-      const res = await fetch('/api/download-desktop-bundle');
-      if (!res.ok) throw new Error('Download failed');
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'SheldonITTools-Complete-Bundle.zip';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-      setDownloadNotice('Downloaded');
-      window.setTimeout(() => setDownloadNotice(''), 2200);
-    } catch {
-      setDownloadNotice('Download failed');
-      window.setTimeout(() => setDownloadNotice(''), 2500);
+  const handleExportScanData = (fmt: 'csv' | 'json' | 'html') => {
+    setExportMenuOpen(false);
+    if (discoveredHosts.length === 0) {
+      setExportNotice('Run an IP sweep first');
+      window.setTimeout(() => setExportNotice(''), 2200);
+      setActiveModule('ip-sweeper');
+      return;
     }
+
+    if (fmt === 'csv') {
+      const header = ['IP Address', 'Status', 'MAC Address', 'Vendor (OUI)', 'Hostname', 'RTT (ms)'].map(csvCell).join(',');
+      const lines = discoveredHosts.map((h) => [h.ip, h.status, h.mac, h.vendor, h.hostname, h.rttMs].map(csvCell).join(','));
+      downloadTextFile('sheldon_scanned_data.csv', [header, ...lines].join('\n'), 'text/csv;charset=utf-8');
+    } else if (fmt === 'json') {
+      downloadTextFile('sheldon_scanned_data.json', JSON.stringify(discoveredHosts, null, 2), 'application/json;charset=utf-8');
+    } else {
+      const rowsHtml = discoveredHosts
+        .map(
+          (h) =>
+            `<tr><td>${escapeHtml(h.ip)}</td><td>${escapeHtml(h.status)}</td><td>${escapeHtml(h.mac)}</td><td>${escapeHtml(h.vendor)}</td><td>${escapeHtml(h.hostname)}</td><td>${h.rttMs} ms</td></tr>`
+        )
+        .join('');
+      const doc = `<!doctype html><html><head><meta charset="utf-8"><title>Scanned Data Report</title><style>body{background:#090d12;color:#dce6f2;font-family:monospace;padding:24px;}h1{color:#10d9a3;}table{border-collapse:collapse;width:100%;}th,td{border:1px solid #1d2936;padding:8px 10px;text-align:left;}th{background:#101720;color:#8fa3b8;}</style></head><body><h1>Sheldon IT Tools — Scanned Data Report</h1><table><thead><tr><th>IP</th><th>Status</th><th>MAC</th><th>Vendor</th><th>Hostname</th><th>RTT</th></tr></thead><tbody>${rowsHtml}</tbody></table></body></html>`;
+      downloadTextFile('sheldon_scanned_data.html', doc, 'text/html;charset=utf-8');
+    }
+
+    setExportNotice(`Exported ${fmt.toUpperCase()}`);
+    window.setTimeout(() => setExportNotice(''), 2000);
   };
 
   const navigate = (id: ModuleId) => {
@@ -206,14 +228,35 @@ export default function App() {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleDownloadBundle}
-            className="inline-flex items-center gap-2 rounded-md border border-[#234d42] bg-[#102624] px-3.5 py-1.5 text-xs font-semibold text-[#10d9a3] hover:bg-[#10d9a3] hover:text-[#061310] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" />
-            {downloadNotice || 'Download Desktop ZIP'}
-          </button>
+          <div className="relative shrink-0" ref={exportMenuRef}>
+            <button
+              type="button"
+              onClick={() => setExportMenuOpen((v) => !v)}
+              className="inline-flex items-center gap-2 rounded-md border border-[#234d42] bg-[#102624] px-3.5 py-1.5 text-xs font-semibold text-[#10d9a3] hover:bg-[#10d9a3] hover:text-[#061310] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              {exportNotice || 'Export Scan Data'}
+              <ChevronDown className="w-3.5 h-3.5" />
+            </button>
+
+            {exportMenuOpen && (
+              <div className="absolute right-0 mt-1.5 w-48 rounded-md border border-[#1d2936] bg-[#0f151d] py-1 shadow-lg z-40">
+                <div className="px-3 py-1.5 text-[11px] text-[#7c92a8] border-b border-[#1a2531] tabular-nums">
+                  {discoveredHosts.length} scanned host{discoveredHosts.length === 1 ? '' : 's'}
+                </div>
+                {(['csv', 'json', 'html'] as const).map((fmt) => (
+                  <button
+                    key={fmt}
+                    type="button"
+                    onClick={() => handleExportScanData(fmt)}
+                    className="w-full text-left px-3 py-2 text-xs text-[#dce6f2] hover:bg-[#142525] hover:text-[#10d9a3] transition-colors cursor-pointer"
+                  >
+                    Export as {fmt.toUpperCase()}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </header>
 
         <main className="flex-1 p-4 sm:p-6 max-w-[1400px] w-full mx-auto">
@@ -222,7 +265,7 @@ export default function App() {
               telemetry={telemetry}
               discoveredCount={discoveredHosts.length}
               onNavigate={navigate}
-              onDownloadBundle={handleDownloadBundle}
+              onExportScanData={handleExportScanData}
             />
           )}
           {activeModule === 'ip-sweeper' && (
@@ -265,9 +308,7 @@ export default function App() {
             <SSHDeployerView initialHost={sshHost} />
           )}
           {activeModule === 'toolkit' && <ToolkitView initialMac={wolMac} />}
-          {activeModule === 'packages' && (
-            <PackagesView onDownloadBundle={handleDownloadBundle} />
-          )}
+          {activeModule === 'packages' && <PackagesView />}
         </main>
       </div>
     </div>

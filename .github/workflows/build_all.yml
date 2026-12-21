@@ -1,4 +1,4 @@
-name: Build Sheldon IT Tools Offline Installers
+name: Build & Publish Sheldon IT Tools Releases
 
 on:
   workflow_dispatch:
@@ -9,8 +9,11 @@ on:
       - ".github/workflows/build_all.yml"
     tags: ["v*"]
 
+permissions:
+  contents: write
+
 jobs:
-  build-windows-exe:
+  build-windows:
     runs-on: windows-latest
     defaults:
       run:
@@ -24,19 +27,27 @@ jobs:
         run: |
           pip install -r requirements.txt pyinstaller
           choco install innosetup -y
-      - name: Build Offline EXE Installer
+      - name: Pre-cache offline IEEE OUI vendor database
+        run: python -c "from mac_vendor_lookup import MacLookup; MacLookup().update_vendors()"
+      - name: Build Windows Portable EXE (single-file)
+        working-directory: desktop/packaging
+        shell: powershell
+        run: |
+          pyinstaller --clean --noconfirm SheldonITTools_Portable.spec
+          New-Item -ItemType Directory -Force -Path "..\release" | Out-Null
+          Copy-Item -Force "dist\SheldonITTools-Portable.exe" "..\release\SheldonITTools-Portable.exe"
+      - name: Build Windows Offline Installer EXE
         working-directory: desktop/packaging/windows
         shell: powershell
         run: .\build_windows.ps1
-      - name: Package Windows Offline ZIP
-        shell: powershell
-        run: Compress-Archive -Path release\SheldonITTools-Offline-Setup.exe, *.py, requirements.txt, README.md -DestinationPath SheldonITTools-Windows-Offline.zip -Force
       - uses: actions/upload-artifact@v4
         with:
-          name: SheldonITTools-Windows-Offline-ZIP
-          path: desktop/SheldonITTools-Windows-Offline.zip
+          name: windows-releases
+          path: |
+            desktop/release/SheldonITTools-Portable.exe
+            desktop/release/SheldonITTools-Offline-Setup.exe
 
-  build-linux-deb:
+  build-linux:
     runs-on: ubuntu-22.04
     defaults:
       run:
@@ -49,16 +60,54 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y dpkg-dev libxcb-cursor0 libgl1 libxkbcommon-x11-0 zip
+          sudo apt-get install -y dpkg-dev libxcb-cursor0 libgl1 libxkbcommon-x11-0
           pip install -r requirements.txt pyinstaller
-      - name: Build .deb and Offline APT Bundle
+      - name: Build Debian/Ubuntu .deb and Offline APT Bundle
         working-directory: desktop/packaging/linux
         run: |
           chmod +x build_deb.sh
           ./build_deb.sh
-      - name: Package Linux DEB + Offline Bundle ZIP
-        run: zip -r SheldonITTools-Linux-Offline.zip release/*.deb release/*.tar.gz *.py requirements.txt README.md
       - uses: actions/upload-artifact@v4
         with:
-          name: SheldonITTools-Linux-Offline-ZIP
-          path: desktop/SheldonITTools-Linux-Offline.zip
+          name: linux-releases
+          path: |
+            desktop/release/*.deb
+            desktop/release/*.tar.gz
+
+  publish-release:
+    needs: [build-windows, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Resolve release tag
+        id: meta
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=v1.0.0" >> "$GITHUB_OUTPUT"
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Publish Portable EXE, Offline Installer EXE, and .deb to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Sheldon IT Tools ${{ steps.meta.outputs.tag }}
+          make_latest: "true"
+          prerelease: ${{ steps.meta.outputs.prerelease }}
+          body: |
+            ## Downloads for End Users
+
+            - **Windows Portable (`SheldonITTools-Portable.exe`)**: Single-file standalone executable — double-click to run with no installation required.
+            - **Windows Offline Installer (`SheldonITTools-Offline-Setup.exe`)**: Full setup wizard bundling Nmap and Npcap offline prerequisites.
+            - **Ubuntu / Debian (`sheldon-it-tools_1.0.0_amd64.deb`)**: Install with `sudo apt install ./sheldon-it-tools_1.0.0_amd64.deb`.
+            - **Air-Gapped Linux Bundle (`sheldon-linux-offline-bundle.tar.gz`)**: Extract and run `./install-offline.sh` on offline Ubuntu/Debian machines.
+          files: |
+            release-assets/SheldonITTools-Portable.exe
+            release-assets/SheldonITTools-Offline-Setup.exe
+            release-assets/*.deb
+            release-assets/*.tar.gz

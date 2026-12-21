@@ -1,45 +1,79 @@
 import { useState } from 'react';
-import { Download } from 'lucide-react';
+import { Monitor, Terminal } from 'lucide-react';
 import { DESKTOP_BUNDLE_FILES } from '../desktopBundle';
 
-interface PackagesViewProps {
-  onDownloadBundle: () => void;
-}
+const RELEASE_ASSETS = [
+  {
+    name: 'SheldonITTools-Portable.exe',
+    platform: 'Windows 10 / 11 (x64)',
+    kind: 'Portable Executable',
+    summary: 'Single standalone file with no setup wizard. Double-click to run directly from any folder or USB drive.',
+    install: 'Run SheldonITTools-Portable.exe (prompts for Admin rights for ARP & packet capture).',
+    icon: Monitor,
+  },
+  {
+    name: 'SheldonITTools-Offline-Setup.exe',
+    platform: 'Windows 10 / 11 (x64)',
+    kind: 'Offline Installer',
+    summary: 'Full installer wizard bundling the desktop suite plus offline Nmap and Npcap setup packages.',
+    install: 'Run the installer, complete the wizard, and launch from the Desktop shortcut.',
+    icon: Monitor,
+  },
+  {
+    name: 'sheldon-it-tools_1.0.0_amd64.deb',
+    platform: 'Ubuntu 22.04 / 24.04 & Debian',
+    kind: 'Debian Package',
+    summary: 'Native system package with desktop menu entry and automatic root prompt for packet capture.',
+    install: 'sudo apt install ./sheldon-it-tools_1.0.0_amd64.deb',
+    icon: Terminal,
+  },
+];
 
-export function PackagesView({ onDownloadBundle }: PackagesViewProps) {
+export function PackagesView() {
   const [selectedPath, setSelectedPath] = useState(DESKTOP_BUNDLE_FILES[0].path);
   const selectedFile = DESKTOP_BUNDLE_FILES.find((f) => f.path === selectedPath) ?? DESKTOP_BUNDLE_FILES[0];
 
   return (
     <div className="space-y-5">
-      <section className="rounded-lg border border-[#1d2936] bg-[#0f151d] p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-        <div className="space-y-1 max-w-2xl">
-          <h2 className="text-base font-semibold text-[#eef4fb]">
-            Desktop Suite Source &amp; Offline Installer Bundle
-          </h2>
+      <section className="rounded-lg border border-[#1d2936] bg-[#0f151d] p-5 space-y-4">
+        <div className="space-y-1 max-w-3xl">
+          <h2 className="text-base font-semibold text-[#eef4fb]">GitHub Release Installers</h2>
           <p className="text-sm text-[#8fa3b8] leading-relaxed">
-            Download a single ZIP containing the fixed Python/PySide6 desktop source, PyInstaller spec,
-            Windows Inno Setup offline installer builder (<span className="font-mono text-[#c5d4e3]">.exe</span>),
-            Debian/Ubuntu offline builder (<span className="font-mono text-[#c5d4e3]">.deb</span> + air-gapped APT bundle),
-            and the GitHub Actions workflow that compiles both automatically.
+            Syncing this repository to GitHub triggers the automated build workflow, which compiles and publishes
+            all three end-user installers directly to your repository&apos;s <span className="text-[#dce6f2] font-medium">Releases</span> page.
+            An air-gapped Linux bundle (<span className="font-mono text-[#c5d4e3]">sheldon-linux-offline-bundle.tar.gz</span>) is also published alongside them.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={onDownloadBundle}
-          className="inline-flex items-center gap-2 rounded-md bg-[#10d9a3] px-4 py-2.5 text-sm font-semibold text-[#061310] hover:bg-[#24ecb6] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <Download className="w-4 h-4" />
-          Download Complete ZIP
-        </button>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1">
+          {RELEASE_ASSETS.map((asset) => {
+            const Icon = asset.icon;
+            return (
+              <div key={asset.name} className="rounded-lg border border-[#1d2936] bg-[#0b1016] p-4 flex flex-col justify-between gap-3">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-[#10d9a3]">{asset.kind}</span>
+                    <Icon className="w-4 h-4 text-[#6f859b] shrink-0" />
+                  </div>
+                  <div className="font-mono text-xs font-semibold text-[#eef4fb] break-all">{asset.name}</div>
+                  <div className="text-xs text-[#7c92a8]">{asset.platform}</div>
+                  <p className="text-xs text-[#9fb2c6] leading-relaxed pt-1">{asset.summary}</p>
+                </div>
+                <div className="pt-2 border-t border-[#1a2531] font-mono text-[11px] text-[#c5d4e3] break-all">
+                  {asset.install}
+                </div>
+              </div>
+            );
+          })}
+        </div>
       </section>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
         <section className="lg:col-span-4 rounded-lg border border-[#1d2936] bg-[#0f151d] p-3">
           <div className="px-2 pb-2 text-xs font-semibold text-[#8fa3b8] border-b border-[#1a2531]">
-            Included Files ({DESKTOP_BUNDLE_FILES.length})
+            Desktop Build Files ({DESKTOP_BUNDLE_FILES.length})
           </div>
-          <div className="mt-2 space-y-1 max-h-[480px] overflow-y-auto">
+          <div className="mt-2 space-y-1 max-h-[420px] overflow-y-auto">
             {DESKTOP_BUNDLE_FILES.map((file) => {
               const active = file.path === selectedPath;
               return (
@@ -64,7 +98,7 @@ export function PackagesView({ onDownloadBundle }: PackagesViewProps) {
             <span className="font-mono text-xs text-[#10d9a3] truncate">{selectedFile.path}</span>
             <span className="text-xs text-[#7c92a8] shrink-0">{selectedFile.description}</span>
           </div>
-          <pre className="flex-1 overflow-auto max-h-[460px] font-mono text-xs text-[#a9bdd1] leading-relaxed whitespace-pre">
+          <pre className="flex-1 overflow-auto max-h-[420px] font-mono text-xs text-[#a9bdd1] leading-relaxed whitespace-pre">
             {selectedFile.content}
           </pre>
         </section>

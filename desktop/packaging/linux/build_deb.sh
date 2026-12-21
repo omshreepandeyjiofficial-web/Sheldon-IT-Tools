@@ -14,7 +14,7 @@ python3 -c "from mac_vendor_lookup import MacLookup; MacLookup().update_vendors(
 (cd .. && pyinstaller --clean --noconfirm SheldonITTools.spec)
 
 mkdir -p "$PKG_DIR/DEBIAN" "$PKG_DIR/opt/$APP_NAME" "$PKG_DIR/usr/local/bin" "$PKG_DIR/usr/share/applications"
-cp -r ../../dist/SheldonITTools/* "$PKG_DIR/opt/$APP_NAME/"
+cp -r ../dist/SheldonITTools/* "$PKG_DIR/opt/$APP_NAME/"
 
 cat << 'EOF' > "$PKG_DIR/usr/local/bin/sheldon-it-tools"
 #!/usr/bin/env bash
