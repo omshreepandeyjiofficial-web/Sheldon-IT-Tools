@@ -4,6 +4,7 @@ import type { DNSLookupResult, SSLInspectResult } from '../types';
 import {
   buildWolMagicPacket,
   calculateSubnet,
+  computeOfflineHashes,
   downloadTextFile,
   generatePassword,
 } from '../utils/network';
@@ -118,8 +119,12 @@ export function ToolkitView({ initialMac }: ToolkitViewProps) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: hashInput }),
       });
+      if (!res.ok) throw new Error('API unavailable');
       const data = await res.json();
-      if (res.ok) setHashes(data as Record<string, string>);
+      setHashes(data as Record<string, string>);
+    } catch {
+      const localHashes = await computeOfflineHashes(hashInput);
+      setHashes(localHashes);
     } finally {
       setHashLoading(false);
     }

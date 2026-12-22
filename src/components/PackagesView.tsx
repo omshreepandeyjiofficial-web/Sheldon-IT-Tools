@@ -1,12 +1,12 @@
 import { useState } from 'react';
-import { Monitor, Terminal } from 'lucide-react';
+import { Monitor, Smartphone, Terminal } from 'lucide-react';
 import { DESKTOP_BUNDLE_FILES } from '../desktopBundle';
 
 const RELEASE_ASSETS = [
   {
     name: 'SheldonITTools-Portable.exe',
     platform: 'Windows 10 / 11 (x64)',
-    kind: 'Portable Executable',
+    kind: 'Windows Portable',
     summary: 'Single standalone file with no setup wizard. Double-click to run directly from any folder or USB drive.',
     install: 'Run SheldonITTools-Portable.exe (prompts for Admin rights for ARP & packet capture).',
     icon: Monitor,
@@ -14,7 +14,7 @@ const RELEASE_ASSETS = [
   {
     name: 'SheldonITTools-Offline-Setup.exe',
     platform: 'Windows 10 / 11 (x64)',
-    kind: 'Offline Installer',
+    kind: 'Windows Offline Installer',
     summary: 'Full installer wizard bundling the desktop suite plus offline Nmap and Npcap setup packages.',
     install: 'Run the installer, complete the wizard, and launch from the Desktop shortcut.',
     icon: Monitor,
@@ -22,10 +22,18 @@ const RELEASE_ASSETS = [
   {
     name: 'sheldon-it-tools_1.0.0_amd64.deb',
     platform: 'Ubuntu 22.04 / 24.04 & Debian',
-    kind: 'Debian Package',
+    kind: 'Linux Package',
     summary: 'Native system package with desktop menu entry and automatic root prompt for packet capture.',
     install: 'sudo apt install ./sheldon-it-tools_1.0.0_amd64.deb',
     icon: Terminal,
+  },
+  {
+    name: 'SheldonITTools-Android.apk',
+    platform: 'Android 8.0+ (Phone & Tablet)',
+    kind: 'Android App',
+    summary: 'Offline mobile toolkit with subnet calculator, password & hash lab, .pcap viewer, WoL builder, IP range exports, and ROS 2 script generator.',
+    install: 'Download on Android, allow "Install unknown apps" if prompted, and tap to install.',
+    icon: Smartphone,
   },
 ];
 
@@ -40,12 +48,12 @@ export function PackagesView() {
           <h2 className="text-base font-semibold text-[#eef4fb]">GitHub Release Installers</h2>
           <p className="text-sm text-[#8fa3b8] leading-relaxed">
             Syncing this repository to GitHub triggers the automated build workflow, which compiles and publishes
-            all three end-user installers directly to your repository&apos;s <span className="text-[#dce6f2] font-medium">Releases</span> page.
-            An air-gapped Linux bundle (<span className="font-mono text-[#c5d4e3]">sheldon-linux-offline-bundle.tar.gz</span>) is also published alongside them.
+            all four end-user builds directly to your repository&apos;s <span className="text-[#dce6f2] font-medium">Releases</span> page
+            (plus the air-gapped Linux bundle <span className="font-mono text-[#c5d4e3]">sheldon-linux-offline-bundle.tar.gz</span>).
           </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
           {RELEASE_ASSETS.map((asset) => {
             const Icon = asset.icon;
             return (
