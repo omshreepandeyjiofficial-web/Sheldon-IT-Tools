@@ -241,7 +241,7 @@ export function SSHDeployerView({ initialHost }: SSHDeployerViewProps) {
       kind: 'info',
       text: nativeAndroid
         ? 'Native Android SSH engine (JSch 2.28.9) is bundled inside this APK. Enter your password (kept in memory only) and tap Connect SSH for a live robot shell.'
-        : 'Web Preview mode: Open the Android APK (v1.4.0) or Windows/Linux Desktop EXE/.deb for a live TCP port 22 SSH shell.',
+        : `Web Preview mode: Open the Android APK (${runtimeInfo.version}) or Windows/Linux Desktop EXE/.deb for a live TCP port 22 SSH shell.`,
     },
   ]);
 
@@ -470,7 +470,7 @@ export function SSHDeployerView({ initialHost }: SSHDeployerViewProps) {
       { kind: 'prompt', text: `sheldon@local:~$ ${cmdDisplay}` },
       {
         kind: 'accent',
-        text: `Preview session for ${u}@${h}:${p} (Web browser cannot open TCP port 22 — use Android APK v1.4.0 or Desktop app for live SSH).`,
+        text: `Preview session for ${u}@${h}:${p} (Web browser cannot open TCP port 22 — use Android APK ${runtimeInfo.version} or Desktop app for live SSH).`,
       },
       {
         kind: 'stdout',

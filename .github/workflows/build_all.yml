@@ -149,8 +149,8 @@ jobs:
           text = gradle.read_text(encoding="utf-8")
 
           # Bump APK version so Android cleanly upgrades over older installs
-          text = re.sub(r'versionCode\s+\d+', 'versionCode 4', text, count=1)
-          text = re.sub(r'versionName\s+"[^"]+"', 'versionName "1.4.0"', text, count=1)
+          text = re.sub(r'versionCode\s+\d+', 'versionCode 5', text, count=1)
+          text = re.sub(r'versionName\s+"[^"]+"', 'versionName "1.5.0"', text, count=1)
 
           # Bundle pure-Java maintained OpenSSH client (JSch) directly inside the APK
           dep = "    implementation 'com.github.mwiede:jsch:2.28.9'"
@@ -164,8 +164,8 @@ jobs:
 
           gradle.write_text(text, encoding="utf-8")
           assert "com.github.mwiede:jsch:2.28.9" in gradle.read_text(encoding="utf-8")
-          assert 'versionName "1.4.0"' in gradle.read_text(encoding="utf-8")
-          print("Patched android/app/build.gradle with JSch 2.28.9 and version 1.4.0")
+          assert 'versionName "1.5.0"' in gradle.read_text(encoding="utf-8")
+          print("Patched android/app/build.gradle with JSch 2.28.9 and version 1.5.0")
           PY
       - name: Configure Android permissions and ssh:// intent
         run: |
@@ -248,7 +248,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
           else
-            echo "tag=v1.4.0" >> "$GITHUB_OUTPUT"
+            echo "tag=v1.5.0" >> "$GITHUB_OUTPUT"
           fi
       - name: Publish Windows, Linux, and Android Releases
         uses: softprops/action-gh-release@v2
@@ -260,10 +260,11 @@ jobs:
           fail_on_unmatched_files: false
           body: |
             ## What's New in ${{ steps.meta.outputs.tag }}
-            - **Fixed Android Native Bridge**: Switched to official Capacitor 7 `registerPlugin()` from `@capacitor/core` so the APK now actually executes real native networking instead of falling back to web preview templates.
-            - **Bundled Real OpenSSH Client Inside APK**: Added `com.github.mwiede:jsch:2.28.9` directly inside the Android APK so `ssh user@host` (including ROS 2 CLI commands like `ros2 node list`, `ros2 topic list`, `colcon build`, and `Ctrl+C`) runs live over TCP port 22 directly from the phone.
-            - **Full Native Android Engine Bundled Inside**: Real Wi-Fi/Ethernet/VPN/gateway telemetry, multi-stage LAN discovery (ICMP, TCP, SSDP/UPnP, mDNS, NetBIOS, banner grabbing), real TCP port scanner, real Ping Monitor, real TLS/SSL inspector, DNS + DoH lookup, UDP Wake-on-LAN sender, and Downloads folder export.
-            - **Visible Build Badge**: Shows `Android Native v1.4.0` vs `Web Preview v1.4.0` right inside the app so you can immediately verify you are running the live native APK.
+            - **Full-Network Multi-Protocol Device Discovery (v1.5.0)**: Finds laptops, tablets, smartphones, printers, routers, smart TVs, and IoT devices even when ICMP ping is blocked or devices are sleeping on Wi-Fi power-save.
+            - **TCP RST (`ECONNREFUSED`) + Radio Wake Burst**: Sends a fast UDP wake burst, 2-packet ping, and catches TCP RST replies from live phones/tablets/laptops with zero open ports.
+            - **WS-Discovery + Multi-Service mDNS + Android `NsdManager`**: Parallel SSDP (2 bursts), WS-Discovery (UDP/3702 for Windows PCs & printers), 15-service mDNS, serialized Android `NsdManager` DNS-SD, proactive NetBIOS NBSTAT, and `ip neigh` fallback.
+            - **All Active Networks & Expanded Classification**: Scans across `getAllNetworks()` (Wi-Fi, Ethernet, VPN) and recognizes 31 common ports including printers (`515`/`631`/`9100`), Windows (`135`/`445`/`3389`/`5357`/`7680`), phones/tablets (`5555`/`62078`), AirPlay/Chromecast (`7000`/`8008`/`8009`), VNC (`5900`), MQTT (`1883`), and Plex (`32400`).
+            - **Bundled Native SSH & Build Badge**: Keeps JSch `2.28.9` OpenSSH client bundled inside the APK and shows `Android Native v1.5.0` vs `Web Preview v1.5.0`.
 
             ## Downloads for End Users
 

@@ -1,7 +1,7 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import type { DNSLookupResult, DiscoveredHost, PortScanRow, SSLInspectResult, TelemetryData } from '../types';
 
-export const APP_BUILD_VERSION = 'v1.4.0';
+export const APP_BUILD_VERSION = 'v1.5.0';
 
 export interface AndroidTelemetry extends TelemetryData {
   gateway?: string;
