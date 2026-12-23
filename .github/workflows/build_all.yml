@@ -10,7 +10,7 @@ on:
       - "public/**"
       - "index.html"
       - "package.json"
-      - "capacitor.config.ts"
+      - "capacitor.config.json"
       - "vite.config.ts"
       - ".github/workflows/build_all.yml"
     tags: ["v*"]
@@ -29,12 +29,35 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install Python dependencies & Inno Setup
+      - name: Install Python build dependencies
         run: |
+          python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
-          choco install innosetup -y
-      - name: Pre-cache offline IEEE OUI vendor database
-        run: python -c "from mac_vendor_lookup import MacLookup; MacLookup().update_vendors()"
+      - name: Ensure Inno Setup 6 is installed
+        shell: powershell
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          } else {
+            Write-Host "Inno Setup 6 already installed at $iscc"
+          }
+      - name: Pre-cache offline IEEE OUI vendor database (best effort)
+        shell: powershell
+        run: |
+          $script = @'
+          import pathlib
+          try:
+              from mac_vendor_lookup import MacLookup, BaseMacLookup
+              cache = pathlib.Path.home() / ".cache" / "mac-vendors.txt"
+              cache.parent.mkdir(parents=True, exist_ok=True)
+              BaseMacLookup.cache_path = str(cache)
+              MacLookup().update_vendors()
+              print("OUI cache updated:", cache)
+          except Exception as exc:
+              print(f"WARNING: IEEE OUI update skipped ({exc}); using bundled static OUI database.")
+          '@
+          $script | python -
       - name: Build Windows Portable EXE (single-file)
         working-directory: desktop/packaging
         shell: powershell
@@ -49,6 +72,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: windows-releases
+          if-no-files-found: error
           path: |
             desktop/release/SheldonITTools-Portable.exe
             desktop/release/SheldonITTools-Offline-Setup.exe
@@ -67,6 +91,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y dpkg-dev libxcb-cursor0 libgl1 libxkbcommon-x11-0
+          python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
       - name: Build Debian/Ubuntu .deb and Offline APT Bundle
         working-directory: desktop/packaging/linux
@@ -76,6 +101,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: linux-releases
+          if-no-files-found: error
           path: |
             desktop/release/*.deb
             desktop/release/*.tar.gz
@@ -87,45 +113,97 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: "temurin"
           java-version: "21"
-      - uses: android-actions/setup-android@v3
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
         with:
-          packages: |
-            platform-tools
-            platforms;android-35
-            build-tools;35.0.0
-      - name: Install dependencies & build web bundle
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+      - name: Install web dependencies
+        run: npm install --no-audit --no-fund --legacy-peer-deps
+      - name: Build web bundle
+        run: npm run build
+      - name: Install Capacitor 7 CLI and Android platform
+        run: npm install --no-save --no-audit --no-fund --legacy-peer-deps @capacitor/core@^7 @capacitor/cli@^7 @capacitor/android@^7
+      - name: Generate and sync Capacitor Android project
         run: |
-          npm install --legacy-peer-deps
-          npm run build
-      - name: Package Android APK with Capacitor
+          rm -rf android
+          npx --no-install cap add android
+          npx --no-install cap sync android
+      - name: Configure Android permissions and ssh:// intent
         run: |
-          npm install --no-save --legacy-peer-deps @capacitor/core@^7 @capacitor/cli@^7 @capacitor/android@^7
-          npx cap add android
-          npx cap sync android
-          python3 -c 'import pathlib; p=pathlib.Path("android/app/src/main/AndroidManifest.xml"); t=p.read_text("utf-8"); perms=["android.permission.INTERNET","android.permission.ACCESS_NETWORK_STATE","android.permission.ACCESS_WIFI_STATE"]; add="".join(f"    <uses-permission android:name=\"{x}\" />\n" for x in perms if x not in t); q="    <queries><intent><action android:name=\"android.intent.action.VIEW\" /><data android:scheme=\"ssh\" /></intent></queries>\n" if "android:scheme=\"ssh\"" not in t else ""; t=t.replace("<application", add+q+"    <application", 1); p.write_text(t, "utf-8")'
+          python3 - <<'PY'
+          import pathlib
+          import xml.etree.ElementTree as ET
+
+          manifest = pathlib.Path("android/app/src/main/AndroidManifest.xml")
+          if not manifest.exists():
+              raise FileNotFoundError(f"Missing {manifest}")
+
+          text = manifest.read_text(encoding="utf-8")
+          perms = [
+              "android.permission.INTERNET",
+              "android.permission.ACCESS_NETWORK_STATE",
+              "android.permission.ACCESS_WIFI_STATE",
+          ]
+          inserts = [
+              f'    <uses-permission android:name="{perm}" />\n'
+              for perm in perms
+              if perm not in text
+          ]
+          if 'android:scheme="ssh"' not in text:
+              inserts.append(
+                  '    <queries>\n'
+                  '        <intent>\n'
+                  '            <action android:name="android.intent.action.VIEW" />\n'
+                  '            <data android:scheme="ssh" />\n'
+                  '        </intent>\n'
+                  '    </queries>\n'
+              )
+
+          if inserts:
+              if "<application" not in text:
+                  raise RuntimeError("Could not locate <application tag in AndroidManifest.xml")
+              text = text.replace("<application", "".join(inserts) + "    <application", 1)
+              manifest.write_text(text, encoding="utf-8")
+
+          ET.fromstring(manifest.read_text(encoding="utf-8"))
+          print("AndroidManifest.xml validated successfully")
+          PY
+      - name: Configure Android SDK local.properties
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
+          echo "Using SDK_DIR=$SDK_DIR"
+          test -d "$SDK_DIR"
+          printf 'sdk.dir=%s\n' "$SDK_DIR" > android/local.properties
+      - name: Compile Android Debug APK
+        run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug --no-daemon --stacktrace
           mkdir -p ../release-android
           cp app/build/outputs/apk/debug/app-debug.apk ../release-android/SheldonITTools-Android.apk
           ls -lh ../release-android/SheldonITTools-Android.apk
-      - uses: actions/upload-artifact@v4
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
         with:
           name: android-release
+          if-no-files-found: error
           path: release-android/SheldonITTools-Android.apk
 
   publish-release:
     needs: [build-windows, build-linux, build-android]
+    if: ${{ !cancelled() && (needs.build-windows.result == 'success' || needs.build-linux.result == 'success' || needs.build-android.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: release-assets
           merge-multiple: true
+      - name: List collected release artifacts
+        run: ls -lRh release-assets
       - name: Resolve release tag
         id: meta
         run: |
@@ -141,18 +219,20 @@ jobs:
           name: Sheldon IT Tools ${{ steps.meta.outputs.tag }}
           make_latest: "true"
           prerelease: false
+          fail_on_unmatched_files: false
           body: |
             ## What's New in ${{ steps.meta.outputs.tag }}
             - Rebuilt **SSH & ROS 2 Terminal** supporting direct commands like `ssh alp-100-sb@192.168.1.140` (`-p`, `-i`, `-X/-Y`), command history, Tab completion, touch control keys, and saved robot profiles (passwords never stored).
             - Added **ROS 2 & RViz2** workflow across all platforms: X11 forwarding launcher on Windows/Linux Desktop, Termux + Termux:X11 & `ssh://` deep-link launcher on Android, plus **Foxglove Bridge** and **noVNC** browser RViz2 installer scripts.
+            - Fixed Android APK CI workflow (`setup-java@v5`, `setup-android@v4`, native `capacitor.config.json`, resilient Windows OUI pre-cache, and independent release publishing).
 
             ## Downloads for End Users
 
+            - **Android (`SheldonITTools-Android.apk`)**: Install on Android 8+ phones or tablets for offline subnet calculation, password/hash lab, `.pcap` packet viewer, Wake-on-LAN builder, IP range exports, Nmap CLI builder, SSH/ROS 2 terminal & `ssh://` launcher, and RViz2 scripts. (Raw Layer-2 ARP/packet capture and direct TCP port 22 require Termux/native apps or the desktop suite.)
             - **Windows Portable (`SheldonITTools-Portable.exe`)**: Single-file standalone executable — double-click to run with no installation required.
             - **Windows Offline Installer (`SheldonITTools-Offline-Setup.exe`)**: Full setup wizard bundling Nmap and Npcap offline prerequisites.
             - **Ubuntu / Debian (`sheldon-it-tools_1.0.0_amd64.deb`)**: Install with `sudo apt install ./sheldon-it-tools_1.0.0_amd64.deb`.
             - **Air-Gapped Linux Bundle (`sheldon-linux-offline-bundle.tar.gz`)**: Extract and run `./install-offline.sh` on offline Ubuntu/Debian machines.
-            - **Android (`SheldonITTools-Android.apk`)**: Install on Android 8+ phones or tablets for offline subnet calculation, password/hash lab, `.pcap` packet viewer, Wake-on-LAN builder, IP range exports, Nmap CLI builder, SSH/ROS 2 terminal & `ssh://` launcher, and RViz2 scripts. (Raw Layer-2 ARP/packet capture and direct TCP port 22 require Termux/native apps or the desktop suite.)
           files: |
             release-assets/SheldonITTools-Portable.exe
             release-assets/SheldonITTools-Offline-Setup.exe
