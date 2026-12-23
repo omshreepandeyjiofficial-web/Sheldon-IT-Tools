@@ -102,19 +102,66 @@ export default function App() {
     }
 
     if (fmt === 'csv') {
-      const header = ['IP Address', 'Status', 'MAC Address', 'Vendor (OUI)', 'Hostname', 'RTT (ms)'].map(csvCell).join(',');
-      const lines = discoveredHosts.map((h) => [h.ip, h.status, h.mac, h.vendor, h.hostname, h.rttMs].map(csvCell).join(','));
+      const header = [
+        'IP Address',
+        'IPv6',
+        'Device Type',
+        'MAC Address',
+        'Vendor (OUI)',
+        'Hostname',
+        'NetBIOS',
+        'OS Hint',
+        'TTL',
+        'Interface',
+        'Open Ports',
+        'Banners',
+        'RTT (ms)',
+        'Discovery Methods',
+        'First Seen',
+      ]
+        .map(csvCell)
+        .join(',');
+      const lines = discoveredHosts.map((h) => {
+        const bannerText = h.banners
+          ? Object.entries(h.banners)
+              .map(([p, b]) => `${p}:${b}`)
+              .join('; ')
+          : '';
+        return [
+          h.ip,
+          (h.ipv6 ?? []).join(', '),
+          h.deviceType,
+          h.mac,
+          h.vendor,
+          h.hostname,
+          h.netbiosName ?? '',
+          h.osHint ?? '',
+          h.ttl ?? '',
+          h.ifaceName ?? '',
+          (h.openPortsHint ?? []).join(', '),
+          bannerText,
+          h.rttMs,
+          h.discoveryMethods.join(', '),
+          h.firstSeen,
+        ]
+          .map(csvCell)
+          .join(',');
+      });
       downloadTextFile('sheldon_scanned_data.csv', [header, ...lines].join('\n'), 'text/csv;charset=utf-8');
     } else if (fmt === 'json') {
       downloadTextFile('sheldon_scanned_data.json', JSON.stringify(discoveredHosts, null, 2), 'application/json;charset=utf-8');
     } else {
       const rowsHtml = discoveredHosts
-        .map(
-          (h) =>
-            `<tr><td>${escapeHtml(h.ip)}</td><td>${escapeHtml(h.status)}</td><td>${escapeHtml(h.mac)}</td><td>${escapeHtml(h.vendor)}</td><td>${escapeHtml(h.hostname)}</td><td>${h.rttMs} ms</td></tr>`
-        )
+        .map((h) => {
+          const bannerText = h.banners
+            ? Object.entries(h.banners)
+                .map(([p, b]) => `${p}:${b}`)
+                .join('; ')
+            : '';
+          return `<tr><td>${escapeHtml(h.ip)}</td><td>${escapeHtml((h.ipv6 ?? []).join(', '))}</td><td>${escapeHtml(h.deviceType)}</td><td>${escapeHtml(h.mac)}</td><td>${escapeHtml(h.vendor)}</td><td>${escapeHtml(h.hostname)}</td><td>${escapeHtml(h.netbiosName ?? '')}</td><td>${escapeHtml(h.osHint ?? '')}</td><td>${h.ttl ?? ''}</td><td>${escapeHtml(h.ifaceName ?? '')}</td><td>${escapeHtml((h.openPortsHint ?? []).join(', '))}</td><td>${escapeHtml(bannerText)}</td><td>${h.rttMs} ms</td><td>${escapeHtml(h.discoveryMethods.join('+'))}</td><td>${escapeHtml(h.firstSeen)}</td></tr>`;
+        })
         .join('');
-      const doc = `<!doctype html><html><head><meta charset="utf-8"><title>Scanned Data Report</title><style>body{background:#090d12;color:#dce6f2;font-family:monospace;padding:24px;}h1{color:#10d9a3;}table{border-collapse:collapse;width:100%;}th,td{border:1px solid #1d2936;padding:8px 10px;text-align:left;}th{background:#101720;color:#8fa3b8;}</style></head><body><h1>Sheldon IT Tools — Scanned Data Report</h1><table><thead><tr><th>IP</th><th>Status</th><th>MAC</th><th>Vendor</th><th>Hostname</th><th>RTT</th></tr></thead><tbody>${rowsHtml}</tbody></table></body></html>`;
+      const doc = `<!doctype html><html><head><meta charset="utf-8"><title>Scanned Data Report</title><style>body{background:#090d12;color:#dce6f2;font-family:monospace;padding:24px;}h1{color:#10d9a3;}table{border-collapse:collapse;width:100%;font-size:12px;}th,td{border:1px solid #1d2936;padding:6px 8px;text-align:left;}th{background:#101720;color:#8fa3b8;}</style></head><body><h1>Sheldon IT Tools — Scanned Data Report</h1><table><thead><tr><th>IP</th><th>IPv6</th><th>Type</th><th>MAC</th><th>Vendor</th><th>Hostname</th><th>NetBIOS</th><th>OS</th><th>TTL</th><th>Interface</th><th>Open Ports</th><th>Banners</th><th>RTT</th><th>Discovery</th><th>First Seen</th></tr></thead><tbody>${rowsHtml}</tbody></table></body></html>`;
       downloadTextFile('sheldon_scanned_data.html', doc, 'text/html;charset=utf-8');
     }
 
@@ -271,6 +318,7 @@ export default function App() {
           {activeModule === 'ip-sweeper' && (
             <IPSweeperView
               hosts={discoveredHosts}
+              telemetry={telemetry}
               onHostsChange={setDiscoveredHosts}
               onScanStateChange={handleScanState}
               onJumpNmap={(ip) => {

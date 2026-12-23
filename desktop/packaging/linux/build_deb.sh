@@ -43,7 +43,7 @@ Section: net
 Priority: optional
 Architecture: $ARCH
 Maintainer: Sheldon IT <admin@example.local>
-Depends: nmap, libpcap0.8 | libpcap0.8t64, libxcb-cursor0, libgl1, libxkbcommon-x11-0, iputils-ping
+Depends: nmap, iproute2, libpcap0.8 | libpcap0.8t64, libxcb-cursor0, libgl1, libxkbcommon-x11-0, iputils-ping
 Description: Sheldon IT Tools All-in-One Admin Suite
 EOF
 

@@ -8,10 +8,13 @@ export const OFFLINE_OUI: Record<string, string> = {
   'B8:27:EB': 'Raspberry Pi Foundation',
   'DC:A6:32': 'Raspberry Pi Trading',
   'E4:5F:01': 'Raspberry Pi Trading',
+  '28:CD:C1': 'Raspberry Pi Trading',
   '00:1B:63': 'Apple, Inc.',
   '3C:22:FB': 'Apple, Inc.',
   'A4:83:E7': 'Apple, Inc.',
   'F0:18:98': 'Apple, Inc.',
+  'AC:DE:48': 'Apple, Inc.',
+  'D0:81:7A': 'Apple, Inc.',
   '00:1A:2B': 'Cisco Systems',
   '00:40:96': 'Cisco Systems',
   'F4:CF:E2': 'Cisco Systems',
@@ -20,28 +23,56 @@ export const OFFLINE_OUI: Record<string, string> = {
   'F8:BC:12': 'Dell Inc.',
   '3C:D9:2B': 'Hewlett Packard',
   '00:25:B3': 'Hewlett Packard',
+  '9C:B6:D0': 'Rivet Networks / Killer',
   '18:E8:29': 'Ubiquiti Networks',
   '78:8A:20': 'Ubiquiti Networks',
   'FC:EC:DA': 'Ubiquiti Networks',
   '50:C7:BF': 'TP-Link Technologies',
   'C0:25:E9': 'TP-Link Technologies',
   '30:B5:C2': 'TP-Link Technologies',
+  'B0:BE:76': 'TP-Link Technologies',
   '00:1E:58': 'D-Link Corporation',
   '00:24:B2': 'NETGEAR',
   'A0:40:A0': 'NETGEAR',
   '00:1B:21': 'Intel Corporate',
   'A4:C4:94': 'Intel Corporate',
+  'F4:8C:50': 'Intel Corporate',
+  '00:E0:4C': 'Realtek Semiconductor',
   'D8:BB:C1': 'Micro-Star INTL (MSI)',
   '2C:F0:5D': 'Micro-Star INTL (MSI)',
   '04:D4:C4': 'ASUSTek COMPUTER',
+  '24:4B:FE': 'ASUSTek COMPUTER',
   '74:DA:38': 'Edimax Technology',
   '48:B0:2D': 'NVIDIA Corporation',
+  '00:04:4B': 'NVIDIA Corporation',
+  '24:6F:28': 'Espressif (ESP32 IoT)',
+  '30:AE:A4': 'Espressif (ESP32 IoT)',
+  'A4:CF:12': 'Espressif (ESP32 IoT)',
+  '54:60:09': 'Google LLC',
+  '3C:5A:B4': 'Google LLC',
+  '50:B7:C3': 'Samsung Electronics',
+  'BC:14:85': 'Samsung Electronics',
+  'FC:64:BA': 'Xiaomi Communications',
+  '64:CC:2E': 'Xiaomi Communications',
+  '00:11:32': 'Synology Inc.',
+  '24:5E:BE': 'QNAP Systems',
+  '3C:1E:04': 'D-Link / IoT',
+  'E8:9F:80': 'Lenovo',
+  '00:50:B6': 'Lenovo / Realtek',
+  '74:83:C2': 'Ubiquiti Inc.',
+  '90:09:D0': 'Synology Inc.',
 };
 
 export function lookupMacVendor(mac: string): string {
   if (!mac || mac === 'N/A' || mac === 'Unknown') return 'Unknown';
-  const prefix = mac.toUpperCase().replace(/-/g, ':').slice(0, 8);
-  return OFFLINE_OUI[prefix] ?? 'Unknown Vendor';
+  const norm = mac.toUpperCase().replace(/-/g, ':');
+  const prefix = norm.slice(0, 8);
+  if (OFFLINE_OUI[prefix]) return OFFLINE_OUI[prefix];
+  const firstOctet = parseInt(norm.slice(0, 2), 16);
+  if (!Number.isNaN(firstOctet) && (firstOctet & 0x02) !== 0) {
+    return 'Locally Administered / Randomized MAC';
+  }
+  return 'Unknown Vendor';
 }
 
 export function ipv4ToInt(ip: string): number {
@@ -59,7 +90,7 @@ export function ipv4ToInt(ip: string): number {
     if (num < 0 || num > 255) {
       throw new Error(`Octet out of range (${num}) in ${ip}`);
     }
-    out = (out * 256) + num;
+    out = out * 256 + num;
   }
   return out >>> 0;
 }
@@ -69,41 +100,148 @@ export function intToIpv4(num: number): string {
   return `${(v >>> 24) & 255}.${(v >>> 16) & 255}.${(v >>> 8) & 255}.${v & 255}`;
 }
 
-export function expandIpTargets(textOrStart: string, endIp = ''): string[] {
-  const MAX_HOSTS = 4096;
-  if (endIp.trim()) {
-    const start = ipv4ToInt(textOrStart);
-    const end = ipv4ToInt(endIp);
-    if (start > end) {
-      throw new Error('Start IP must be less than or equal to End IP.');
+export function expandIpv6ToBigInt(ip: string): bigint {
+  const clean = ip.trim().split('%')[0];
+  if (!clean.includes(':')) throw new Error(`Invalid IPv6 address: ${ip}`);
+  const halves = clean.split('::');
+  if (halves.length > 2) throw new Error(`Invalid IPv6 address: ${ip}`);
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  const missing = 8 - (left.length + right.length);
+  if (halves.length === 1 && missing !== 0) throw new Error(`Invalid IPv6 address: ${ip}`);
+  if (missing < 0) throw new Error(`Invalid IPv6 address: ${ip}`);
+  const groups = [...left, ...Array<string>(Math.max(0, missing)).fill('0'), ...right];
+  let out = 0n;
+  for (const g of groups) {
+    if (!/^[0-9a-fA-F]{1,4}$/.test(g)) throw new Error(`Invalid IPv6 group "${g}" in ${ip}`);
+    out = (out << 16n) | BigInt(parseInt(g, 16));
+  }
+  return out;
+}
+
+export function bigIntToIpv6(val: bigint): string {
+  const parts: string[] = [];
+  for (let i = 7; i >= 0; i -= 1) {
+    parts.push(((val >> BigInt(i * 16)) & 0xffffn).toString(16));
+  }
+  // Compress longest zero run
+  let bestStart = -1;
+  let bestLen = 0;
+  let curStart = -1;
+  let curLen = 0;
+  for (let i = 0; i < 8; i += 1) {
+    if (parts[i] === '0') {
+      if (curStart === -1) curStart = i;
+      curLen += 1;
+      if (curLen > bestLen) {
+        bestLen = curLen;
+        bestStart = curStart;
+      }
+    } else {
+      curStart = -1;
+      curLen = 0;
     }
-    const count = end - start + 1;
-    if (count > MAX_HOSTS) {
-      throw new Error(`Range contains ${count.toLocaleString()} IPs. Browser preview caps sweeps at ${MAX_HOSTS.toLocaleString()} hosts.`);
+  }
+  if (bestLen >= 2) {
+    const before = parts.slice(0, bestStart).join(':');
+    const after = parts.slice(bestStart + bestLen).join(':');
+    return `${before}::${after}`;
+  }
+  return parts.join(':');
+}
+
+function expandWildcardOctet(token: string): number[] {
+  const t = token.trim();
+  if (t === '*') return Array.from({ length: 254 }, (_, i) => i + 1);
+  if (t.includes('-')) {
+    const [aStr, bStr] = t.split('-', 2);
+    const a = Number(aStr);
+    const b = Number(bStr);
+    if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || b > 255 || a > b) {
+      throw new Error(`Invalid wildcard range "${t}"`);
     }
-    const out: string[] = [];
-    for (let i = start; i <= end; i += 1) {
-      out.push(intToIpv4(i));
-    }
+    const out: number[] = [];
+    for (let i = a; i <= b; i += 1) out.push(i);
     return out;
   }
+  const n = Number(t);
+  if (!Number.isInteger(n) || n < 0 || n > 255) throw new Error(`Invalid IPv4 octet "${t}"`);
+  return [n];
+}
 
-  const raw = textOrStart.trim();
-  if (!raw) throw new Error('Enter a CIDR block, IP range, or single IP address.');
+function expandSingleToken(raw: string, remainingBudget: number): string[] {
+  const token = raw.trim();
+  if (!token) return [];
 
-  if (raw.includes('-')) {
-    const [leftRaw, rightRaw] = raw.split('-', 2);
+  // IPv6 handling
+  if (token.includes(':')) {
+    if (token.includes('/')) {
+      const [addrPart, prefixStr] = token.split('/');
+      const prefix = Number(prefixStr);
+      if (!Number.isInteger(prefix) || prefix < 0 || prefix > 128) {
+        throw new Error(`Invalid IPv6 prefix: /${prefixStr}`);
+      }
+      const hostBits = 128 - prefix;
+      const base = expandIpv6ToBigInt(addrPart);
+      const mask = prefix === 0 ? 0n : (((1n << BigInt(prefix)) - 1n) << BigInt(hostBits));
+      const network = base & mask;
+      const count = hostBits >= 16 ? remainingBudget : Math.min(remainingBudget, Number(1n << BigInt(hostBits)));
+      const out: string[] = [];
+      for (let i = 0; i < count; i += 1) {
+        out.push(bigIntToIpv6(network + BigInt(i)));
+      }
+      return out;
+    }
+    return [bigIntToIpv6(expandIpv6ToBigInt(token))];
+  }
+
+  // IPv4 Wildcard (e.g. 192.168.1.* or 10.0.1-2.1-10)
+  if (token.includes('*') || (token.split('.').length === 4 && token.split('.').some((o) => o.includes('-')) && !token.includes('/'))) {
+    const octets = token.split('.');
+    if (octets.length === 4 && octets.every((o) => /^(\*|\d{1,3}|\d{1,3}-\d{1,3})$/.test(o))) {
+      const hasRangeOrWild = octets.some((o) => o.includes('*') || o.includes('-'));
+      if (hasRangeOrWild) {
+        const lists = octets.map((o, idx) => (o === '*' && idx < 3 ? Array.from({ length: 256 }, (_, i) => i) : expandWildcardOctet(o)));
+        const out: string[] = [];
+        for (const a of lists[0]) {
+          for (const b of lists[1]) {
+            for (const c of lists[2]) {
+              for (const d of lists[3]) {
+                if (out.length >= remainingBudget) return out;
+                out.push(`${a}.${b}.${c}.${d}`);
+              }
+            }
+          }
+        }
+        return out;
+      }
+    }
+  }
+
+  // IPv4 dash range (e.g. 192.168.1.10-192.168.1.50 or 192.168.1.10-50)
+  if (token.includes('-') && !token.includes('/')) {
+    const [leftRaw, rightRaw] = token.split('-', 2);
     const left = leftRaw.trim();
     let right = rightRaw.trim();
     if (!right.includes('.')) {
       const prefix = left.slice(0, left.lastIndexOf('.'));
       right = `${prefix}.${right}`;
     }
-    return expandIpTargets(left, right);
+    const start = ipv4ToInt(left);
+    const end = ipv4ToInt(right);
+    if (start > end) throw new Error(`Start IP (${left}) must be <= End IP (${right}).`);
+    const count = end - start + 1;
+    if (count > remainingBudget) {
+      throw new Error(`Range contains ${count.toLocaleString()} IPs, exceeding the ${remainingBudget.toLocaleString()} browser limit.`);
+    }
+    const out: string[] = [];
+    for (let i = start; i <= end; i += 1) out.push(intToIpv4(i));
+    return out;
   }
 
-  if (raw.includes('/')) {
-    const [ipPart, prefixPart] = raw.split('/');
+  // IPv4 CIDR
+  if (token.includes('/')) {
+    const [ipPart, prefixPart] = token.split('/');
     const prefix = Number(prefixPart);
     if (!Number.isInteger(prefix) || prefix < 0 || prefix > 32) {
       throw new Error(`Invalid CIDR prefix: /${prefixPart}`);
@@ -112,19 +250,75 @@ export function expandIpTargets(textOrStart: string, endIp = ''): string[] {
     const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
     const network = (baseInt & mask) >>> 0;
     const size = Math.pow(2, 32 - prefix);
-    if (size > MAX_HOSTS) {
-      throw new Error(`Subnet /${prefix} contains ${size.toLocaleString()} addresses. Use /20 or smaller in the browser.`);
+    if (size > remainingBudget) {
+      throw new Error(`Subnet /${prefix} contains ${size.toLocaleString()} addresses. Use /20 or smaller in the browser preview.`);
     }
     if (prefix === 32) return [intToIpv4(network)];
     if (prefix === 31) return [intToIpv4(network), intToIpv4(network + 1)];
     const out: string[] = [];
-    for (let i = 1; i < size - 1; i += 1) {
-      out.push(intToIpv4(network + i));
-    }
+    for (let i = 1; i < size - 1; i += 1) out.push(intToIpv4(network + i));
     return out;
   }
 
-  return [intToIpv4(ipv4ToInt(raw))];
+  // Single IPv4
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(token)) {
+    return [intToIpv4(ipv4ToInt(token))];
+  }
+
+  // Domain / Hostname fallback (kept as-is)
+  if (/^[a-zA-Z0-9][a-zA-Z0-9.-]*[a-zA-Z0-9]$/.test(token)) {
+    return [token];
+  }
+
+  throw new Error(`Unsupported target format: "${token}"`);
+}
+
+export function expandIpTargets(textOrStart: string, endIp = ''): string[] {
+  const MAX_HOSTS = 4096;
+  if (endIp.trim()) {
+    if (textOrStart.includes(':') || endIp.includes(':')) {
+      const start = expandIpv6ToBigInt(textOrStart);
+      const end = expandIpv6ToBigInt(endIp);
+      if (start > end) throw new Error('Start IPv6 must be <= End IPv6.');
+      const count = end - start + 1n;
+      if (count > BigInt(MAX_HOSTS)) {
+        throw new Error(`IPv6 range exceeds ${MAX_HOSTS.toLocaleString()} browser limit.`);
+      }
+      const out: string[] = [];
+      for (let i = start; i <= end; i += 1n) out.push(bigIntToIpv6(i));
+      return out;
+    }
+    const start = ipv4ToInt(textOrStart);
+    const end = ipv4ToInt(endIp);
+    if (start > end) throw new Error('Start IP must be less than or equal to End IP.');
+    const count = end - start + 1;
+    if (count > MAX_HOSTS) {
+      throw new Error(`Range contains ${count.toLocaleString()} IPs. Browser preview caps sweeps at ${MAX_HOSTS.toLocaleString()} hosts.`);
+    }
+    const out: string[] = [];
+    for (let i = start; i <= end; i += 1) out.push(intToIpv4(i));
+    return out;
+  }
+
+  const raw = textOrStart.trim();
+  if (!raw) throw new Error('Enter a CIDR block, IPv4/IPv6 range, wildcard, or comma-separated list.');
+
+  const tokens = raw.split(/[\s,;]+/).filter(Boolean);
+  const seen = new Set<string>();
+  const results: string[] = [];
+  for (const token of tokens) {
+    const remaining = MAX_HOSTS - results.length;
+    if (remaining <= 0) break;
+    const expanded = expandSingleToken(token, remaining);
+    for (const ip of expanded) {
+      if (!seen.has(ip)) {
+        seen.add(ip);
+        results.push(ip);
+        if (results.length >= MAX_HOSTS) return results;
+      }
+    }
+  }
+  return results;
 }
 
 export interface SubnetInfo {

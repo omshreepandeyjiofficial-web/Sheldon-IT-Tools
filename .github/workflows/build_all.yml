@@ -100,6 +100,7 @@ jobs:
           npm install --no-save @capacitor/core@^7 @capacitor/cli@^7 @capacitor/android@^7
           npx cap add android
           npx cap sync android
+          python3 -c 'import pathlib; p=pathlib.Path("android/app/src/main/AndroidManifest.xml"); t=p.read_text("utf-8"); perms=["android.permission.ACCESS_NETWORK_STATE","android.permission.ACCESS_WIFI_STATE"]; add="".join(f"    <uses-permission android:name=\"{x}\" />\n" for x in perms if x not in t); p.write_text(t.replace("<application", add+"    <application", 1), "utf-8") if add else None'
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
@@ -124,7 +125,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
           else
-            echo "tag=v1.0.0" >> "$GITHUB_OUTPUT"
+            echo "tag=v1.1.0" >> "$GITHUB_OUTPUT"
           fi
       - name: Publish Windows, Linux, and Android Releases
         uses: softprops/action-gh-release@v2

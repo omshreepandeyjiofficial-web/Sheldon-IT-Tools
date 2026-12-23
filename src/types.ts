@@ -8,15 +8,34 @@ export type ModuleId =
   | 'toolkit'
   | 'packages';
 
+export type DeviceCategory =
+  | 'Router'
+  | 'Server'
+  | 'Computer'
+  | 'Mobile'
+  | 'Printer'
+  | 'Network'
+  | 'IoT'
+  | 'Virtual'
+  | 'Unknown';
+
 export interface DiscoveredHost {
   ip: string;
+  ipv6?: string[];
   status: string;
   mac: string;
   vendor: string;
   hostname: string;
-  rttMs: number;
-  openPortsHint?: number[];
+  netbiosName?: string;
+  deviceType: DeviceCategory;
   osHint?: string;
+  ttl?: number;
+  ifaceName?: string;
+  discoveryMethods: string[];
+  openPortsHint?: number[];
+  banners?: Record<number, string>;
+  rttMs: number;
+  firstSeen: string;
 }
 
 export interface PortScanRow {
