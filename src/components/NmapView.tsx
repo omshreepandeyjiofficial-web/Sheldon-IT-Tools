@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Check, Copy, Download, Play } from 'lucide-react';
 import type { DiscoveredHost, PortScanRow } from '../types';
 import { csvCell, downloadTextFile, escapeHtml } from '../utils/network';
+import { getSheldonNetworkPlugin, parseCustomPorts } from '../utils/androidBridge';
 
 interface NmapViewProps {
   initialTarget: string;
@@ -64,8 +65,43 @@ export function NmapView({ initialTarget, knownHosts, onScanStateChange }: NmapV
     if (!t) return;
     setRunning(true);
     setRows([]);
-    setOutputLog(`Starting Nmap command:\n$ ${cliCommand}\n`);
+    setOutputLog(`Starting scan:\n$ ${cliCommand}\n`);
     onScanStateChange(true, 'Scanning ports');
+
+    const nativePlugin = getSheldonNetworkPlugin();
+    if (nativePlugin) {
+      try {
+        const res = await nativePlugin.scanPorts({
+          host: t,
+          ports: parseCustomPorts(customFlags),
+        });
+        setRows(res.rows);
+        const lines = [
+          `Live Android TCP Port Scan`,
+          `$ ${cliCommand}`,
+          ``,
+          `Host: ${res.resolvedIp}${res.hostname && res.hostname !== res.resolvedIp ? ` (${res.hostname})` : ''}`,
+          `Scanned ${res.scannedPorts} port(s) in ${res.elapsedSeconds}s`,
+          ``,
+          `PORT      STATE SERVICE         BANNER / VERSION`,
+          ...(res.rows.length > 0
+            ? res.rows.map(
+                (r) =>
+                  `${`${r.port}/${r.protocol.toLowerCase()}`.padEnd(10)}${r.state.padEnd(6)}${r.service.padEnd(16)}${r.version}`
+              )
+            : ['No open TCP ports detected in the scanned list.']),
+          ``,
+          `Scan complete: ${res.rows.length} open port(s) found.`,
+        ];
+        setOutputLog(lines.join('\n'));
+      } catch (err) {
+        setOutputLog(`Android port scan failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
+      } finally {
+        setRunning(false);
+        onScanStateChange(false, 'Ready');
+      }
+      return;
+    }
 
     await new Promise((r) => window.setTimeout(r, 420));
 

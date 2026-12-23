@@ -8,6 +8,7 @@ import {
   expandIpTargets,
   lookupMacVendor,
 } from '../utils/network';
+import { getSheldonNetworkPlugin, isNativeAndroid } from '../utils/androidBridge';
 
 interface IPSweeperViewProps {
   hosts: DiscoveredHost[];
@@ -285,6 +286,12 @@ export function IPSweeperView({
   const detectedSubnets = useMemo(() => {
     const out: Array<{ name: string; cidr: string; address: string }> = [];
     const seen = new Set<string>();
+    for (const sub of telemetry?.subnets ?? []) {
+      if (sub.cidr && !seen.has(sub.cidr)) {
+        seen.add(sub.cidr);
+        out.push({ name: sub.name, cidr: sub.cidr, address: sub.address });
+      }
+    }
     for (const ni of telemetry?.interfaces ?? []) {
       if (ni.internal) continue;
       const cidr = ipToIpv4Net24(ni.address);
@@ -293,7 +300,7 @@ export function IPSweeperView({
         out.push({ name: ni.name, cidr, address: ni.address });
       }
     }
-    if (out.length === 0) {
+    if (out.length === 0 && !isNativeAndroid()) {
       out.push({ name: 'lan0', cidr: '192.168.1.0/24', address: '192.168.1.1' });
       out.push({ name: 'vpn0', cidr: '10.0.0.0/24', address: '10.0.0.1' });
     }
@@ -304,10 +311,33 @@ export function IPSweeperView({
     setLogs((prev) => [...prev.slice(-100), line]);
   };
 
-  const handleAutoDetect = () => {
+  const handleAutoDetect = async () => {
+    const nativePlugin = getSheldonNetworkPlugin();
+    if (nativePlugin) {
+      try {
+        const fresh = await nativePlugin.getNetworkTelemetry();
+        const subs = fresh.subnets ?? [];
+        if (subs.length > 0) {
+          const first = subs[0];
+          const prefix = first.address.slice(0, first.address.lastIndexOf('.'));
+          setStartIp(`${prefix}.1`);
+          setEndIp(`${prefix}.254`);
+          setMultiInput(subs.map((s) => s.cidr).join(', '));
+          appendLog(
+            `Live Android network (${fresh.transport || 'Connected'}${fresh.wifiSsid ? ` · ${fresh.wifiSsid}` : ''}${fresh.gateway ? ` · GW ${fresh.gateway}` : ''}): ${subs.map((s) => `${s.name} (${s.cidr})`).join(', ')}`
+          );
+          return;
+        }
+        appendLog('No active IPv4 network detected. Connect your phone to Wi-Fi, Ethernet, or VPN and try again.');
+        return;
+      } catch (err) {
+        appendLog(`Could not read Android network interfaces: ${err instanceof Error ? err.message : 'Unknown error'}`);
+        return;
+      }
+    }
     const first = detectedSubnets[0];
     if (first) {
-      const base = first.cidr.replace('/24', '');
+      const base = first.cidr.replace(/\/\d+$/, '');
       const prefix = base.slice(0, base.lastIndexOf('.'));
       setStartIp(`${prefix}.1`);
       setEndIp(`${prefix}.254`);
@@ -347,6 +377,77 @@ export function IPSweeperView({
       return;
     }
 
+    const nativePlugin = getSheldonNetworkPlugin();
+    if (nativePlugin) {
+      cancelRef.current = false;
+      setScanning(true);
+      setSelectedIp(null);
+      onHostsChange([]);
+      setProgress({ current: 0, total: targets.length });
+      onScanStateChange(true, `Scanning (${engine})`);
+      setLogs([
+        `[1/3] Starting live Android ${engine} scan across ${targets.length.toLocaleString()} address(es)...`,
+        `Using ICMP ping, TCP probes, SSDP/UPnP multicast, mDNS, NetBIOS, and banner grabbing on your real network.`,
+      ]);
+
+      const liveMap = new Map<string, DiscoveredHost>();
+      const enrichHost = (h: DiscoveredHost): DiscoveredHost => {
+        const hasRealMac = h.mac && h.mac !== 'N/A' && !h.mac.startsWith('Restricted');
+        const vendor = hasRealMac ? lookupMacVendor(h.mac) : h.vendor || 'Unknown';
+        return { ...h, vendor };
+      };
+
+      let listenerHandle: { remove: () => Promise<void> } | null = null;
+      try {
+        if (nativePlugin.addListener) {
+          listenerHandle = await nativePlugin.addListener('scanProgress', (ev) => {
+            if (ev.message) appendLog(ev.message);
+            if (typeof ev.current === 'number' && typeof ev.total === 'number') {
+              setProgress({ current: ev.current, total: ev.total });
+            }
+            if (ev.host) {
+              const enriched = enrichHost(ev.host);
+              liveMap.set(enriched.ip, enriched);
+              onHostsChange(Array.from(liveMap.values()));
+            }
+          });
+        }
+
+        const res = await nativePlugin.scanNetwork({
+          targets: targets.map((t) => t.ip),
+          engine,
+          enrich,
+          gateway: telemetry?.gateway ?? '',
+        });
+
+        const finalHosts = (res.hosts ?? []).map(enrichHost);
+        onHostsChange(finalHosts);
+        setProgress({ current: res.scannedCount || targets.length, total: targets.length });
+        if (res.cancelled) {
+          appendLog('Scan stopped by operator.');
+        } else {
+          appendLog(`[DONE] Found ${finalHosts.length} live device(s) on your real network.`);
+          if (res.arpRestricted) {
+            appendLog('Note: Android 10+ restricts raw ARP MAC access for non-root apps. Hosts were identified via ICMP, TCP, SSDP, mDNS, and NetBIOS.');
+          }
+          if (finalHosts.length > 0) setSelectedIp(finalHosts[0].ip);
+        }
+      } catch (err) {
+        appendLog(`Android scan error: ${err instanceof Error ? err.message : 'Unknown error'}`);
+      } finally {
+        if (listenerHandle) {
+          try {
+            await listenerHandle.remove();
+          } catch {
+            // ignore cleanup errors
+          }
+        }
+        setScanning(false);
+        onScanStateChange(false, 'Ready');
+      }
+      return;
+    }
+
     cancelRef.current = false;
     setScanning(true);
     setSelectedIp(null);
@@ -354,7 +455,7 @@ export function IPSweeperView({
     setProgress({ current: 0, total: targets.length });
     setLogs([
       `[1/4] Starting ${engine} multi-stage sweep across ${targets.length.toLocaleString()} address(es)...`,
-      'Browser preview simulates Layer-2 ARP, ICMP TTL, TCP probes, and NetBIOS/IPv6 enrichment against your exact parsed target list. Run the Windows EXE, Linux .deb, or desktop suite for live LAN hardware discovery.',
+      'Browser preview simulates Layer-2 ARP, ICMP TTL, TCP probes, and NetBIOS/IPv6 enrichment against your exact parsed target list. Run the Android APK, Windows EXE, or Linux .deb for live LAN hardware discovery.',
     ]);
     onScanStateChange(true, `Sweeping (${engine})`);
 
@@ -477,6 +578,12 @@ export function IPSweeperView({
 
   const handleStop = () => {
     cancelRef.current = true;
+    const nativePlugin = getSheldonNetworkPlugin();
+    if (nativePlugin) {
+      void nativePlugin.stopScan().catch(() => {
+        // ignore stop errors
+      });
+    }
   };
 
   const handleExport = (fmt: 'csv' | 'json' | 'html') => {
@@ -617,7 +724,9 @@ export function IPSweeperView({
             <div className="md:col-span-6 rounded-md border border-[#223040] bg-[#0b1016] px-3 py-2 text-xs text-[#c5d4e3] min-h-[38px] flex items-center">
               <span className="font-mono text-[#10d9a3] mr-2 shrink-0">AUTO:</span>
               <span className="truncate">
-                {detectedSubnets.map((s) => `${s.name} (${s.cidr})`).join(' · ')}
+                {detectedSubnets.length > 0
+                  ? detectedSubnets.map((s) => `${s.name} (${s.cidr})`).join(' · ')
+                  : 'No active IPv4 network detected — connect to Wi-Fi, Ethernet, or VPN'}
               </span>
             </div>
           )}

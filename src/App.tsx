@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import type { DiscoveredHost, ModuleId, TelemetryData } from './types';
 import { csvCell, downloadTextFile, escapeHtml } from './utils/network';
+import { getSheldonNetworkPlugin } from './utils/androidBridge';
 import { DashboardView } from './components/DashboardView';
 import { IPSweeperView } from './components/IPSweeperView';
 import { NmapView } from './components/NmapView';
@@ -59,6 +60,16 @@ export default function App() {
   useEffect(() => {
     let active = true;
     const loadTelemetry = async () => {
+      const nativePlugin = getSheldonNetworkPlugin();
+      if (nativePlugin) {
+        try {
+          const data = await nativePlugin.getNetworkTelemetry();
+          if (active) setTelemetry(data);
+        } catch {
+          // ignore transient native bridge errors
+        }
+        return;
+      }
       try {
         const res = await fetch('/api/telemetry', { cache: 'no-store' });
         if (!res.ok) return;

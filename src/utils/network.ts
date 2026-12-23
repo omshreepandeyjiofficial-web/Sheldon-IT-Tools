@@ -698,6 +698,32 @@ export function generatePassword(length: number, includeSymbols: boolean, includ
 }
 
 export function downloadTextFile(filename: string, content: string, mimeType = 'text/plain;charset=utf-8') {
+  const cap = (window as unknown as {
+    Capacitor?: {
+      isNativePlatform?: () => boolean;
+      getPlatform?: () => string;
+      Plugins?: {
+        SheldonNetwork?: {
+          saveTextFile(opts: { filename: string; content: string; mimeType: string }): Promise<unknown>;
+        };
+      };
+    };
+  }).Capacitor;
+  if (cap?.isNativePlatform?.() && cap.getPlatform?.() === 'android' && cap.Plugins?.SheldonNetwork) {
+    void cap.Plugins.SheldonNetwork.saveTextFile({ filename, content, mimeType }).catch(() => {
+      // Fallback to web anchor if native save fails
+      const blob = new Blob([content], { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    });
+    return;
+  }
   const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

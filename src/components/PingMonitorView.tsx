@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Play, Square, Trash2 } from 'lucide-react';
+import { getSheldonNetworkPlugin, isNativeAndroid } from '../utils/androidBridge';
 
 interface PingMonitorViewProps {
   initialTarget: string;
@@ -12,8 +13,9 @@ interface SamplePoint {
 }
 
 export function PingMonitorView({ initialTarget }: PingMonitorViewProps) {
-  const [target, setTarget] = useState(initialTarget || 'Server (/api/health)');
-  const [probeMode, setProbeMode] = useState<'server' | 'lab'>('server');
+  const nativeAndroid = isNativeAndroid();
+  const [target, setTarget] = useState(initialTarget || (nativeAndroid ? '8.8.8.8' : 'Server (/api/health)'));
+  const [probeMode, setProbeMode] = useState<'server' | 'lab'>(nativeAndroid ? 'lab' : 'server');
   const [running, setRunning] = useState(false);
   const [samples, setSamples] = useState<SamplePoint[]>([]);
   const [logs, setLogs] = useState<string[]>([]);
@@ -37,6 +39,31 @@ export function PingMonitorView({ initialTarget }: PingMonitorViewProps) {
     seqRef.current += 1;
     const seq = seqRef.current;
     const ts = new Date().toLocaleTimeString();
+
+    const nativePlugin = getSheldonNetworkPlugin();
+    if (nativePlugin) {
+      const host = target.trim();
+      try {
+        const res = await nativePlugin.pingHost({ host, timeoutMs: 1500 });
+        if (res.alive) {
+          setSamples((prev) => [...prev.slice(-59), { seq, ms: res.rttMs, ts }]);
+          setLogs((prev) => [
+            ...prev.slice(-50),
+            `[${ts}] #${seq} Reply from ${host}: time=${res.rttMs.toFixed(1)} ms${res.ttl ? ` ttl=${res.ttl}` : ''} (${res.method})`,
+          ]);
+        } else {
+          setSamples((prev) => [...prev.slice(-59), { seq, ms: null, ts }]);
+          setLogs((prev) => [...prev.slice(-50), `[${ts}] #${seq} Request timed out for ${host}`]);
+        }
+      } catch (err) {
+        setSamples((prev) => [...prev.slice(-59), { seq, ms: null, ts }]);
+        setLogs((prev) => [
+          ...prev.slice(-50),
+          `[${ts}] #${seq} Ping error: ${err instanceof Error ? err.message : 'Failed'}`,
+        ]);
+      }
+      return;
+    }
 
     if (probeMode === 'server') {
       const start = performance.now();
@@ -111,32 +138,34 @@ export function PingMonitorView({ initialTarget }: PingMonitorViewProps) {
     <div className="space-y-5">
       <section className="rounded-lg border border-[#1d2936] bg-[#0f151d] p-5 space-y-4">
         <div className="flex flex-wrap items-end gap-3">
-          <div className="inline-flex rounded-md border border-[#1d2936] bg-[#0b1016] p-1">
-            <button
-              type="button"
-              onClick={() => {
-                setProbeMode('server');
-                setTarget('Server (/api/health)');
-              }}
-              className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                probeMode === 'server' ? 'bg-[#132928] text-[#10d9a3]' : 'text-[#8fa3b8] hover:text-[#dce6f2]'
-              }`}
-            >
-              Real App RTT Probe
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setProbeMode('lab');
-                if (target === 'Server (/api/health)') setTarget('8.8.8.8');
-              }}
-              className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                probeMode === 'lab' ? 'bg-[#132928] text-[#10d9a3]' : 'text-[#8fa3b8] hover:text-[#dce6f2]'
-              }`}
-            >
-              Lab Host Series
-            </button>
-          </div>
+          {!nativeAndroid && (
+            <div className="inline-flex rounded-md border border-[#1d2936] bg-[#0b1016] p-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setProbeMode('server');
+                  setTarget('Server (/api/health)');
+                }}
+                className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  probeMode === 'server' ? 'bg-[#132928] text-[#10d9a3]' : 'text-[#8fa3b8] hover:text-[#dce6f2]'
+                }`}
+              >
+                Real App RTT Probe
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setProbeMode('lab');
+                  if (target === 'Server (/api/health)') setTarget('8.8.8.8');
+                }}
+                className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  probeMode === 'lab' ? 'bg-[#132928] text-[#10d9a3]' : 'text-[#8fa3b8] hover:text-[#dce6f2]'
+                }`}
+              >
+                Lab Host Series
+              </button>
+            </div>
+          )}
 
           <label className="flex-1 min-w-[200px] block">
             <span className="block text-xs text-[#7c92a8] mb-1">Target</span>

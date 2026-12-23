@@ -8,6 +8,7 @@ import {
   downloadTextFile,
   generatePassword,
 } from '../utils/network';
+import { androidDnsLookupFull, getSheldonNetworkPlugin, isNativeAndroid } from '../utils/androidBridge';
 
 interface ToolkitViewProps {
   initialMac: string;
@@ -50,6 +51,7 @@ export function ToolkitView({ initialMac }: ToolkitViewProps) {
   const [wolMac, setWolMac] = useState(initialMac || 'AA:BB:CC:DD:EE:FF');
   const [wolBroadcast, setWolBroadcast] = useState('255.255.255.255');
   const [wolPort, setWolPort] = useState(9);
+  const [wolStatus, setWolStatus] = useState('');
 
   useEffect(() => {
     if (initialMac) {
@@ -64,6 +66,12 @@ export function ToolkitView({ initialMac }: ToolkitViewProps) {
     setSslError('');
     setSslResult(null);
     try {
+      const nativePlugin = getSheldonNetworkPlugin();
+      if (nativePlugin) {
+        const data = await nativePlugin.inspectSsl({ hostname: sslHost.trim(), port: sslPort });
+        setSslResult(data);
+        return;
+      }
       const res = await fetch('/api/ssl-inspect', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -85,6 +93,11 @@ export function ToolkitView({ initialMac }: ToolkitViewProps) {
     setDnsError('');
     setDnsResult(null);
     try {
+      if (isNativeAndroid()) {
+        const data = await androidDnsLookupFull(dnsHost.trim());
+        setDnsResult(data);
+        return;
+      }
       const res = await fetch('/api/dns-lookup', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -482,18 +495,44 @@ export function ToolkitView({ initialMac }: ToolkitViewProps) {
                 <span className="text-xs text-[#8fa3b8]">
                   Generated Magic Packet ({wolPreview.byteLength} bytes) for <span className="font-mono text-[#10d9a3]">{wolPreview.cleanMac}</span>
                 </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const pyScript = `import socket\nmac = "${wolPreview!.cleanMac.replace(/:/g, '')}"\npayload = bytes.fromhex("FF"*6 + mac*16)\nwith socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:\n    s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)\n    s.sendto(payload, ("${wolBroadcast}", ${wolPort}))\nprint("Magic Packet sent!")\n`;
-                    downloadTextFile(`wol_${wolPreview!.cleanMac.replace(/:/g, '')}.py`, pyScript, 'text/x-python');
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-[#243445] bg-[#111923] px-3 py-1.5 text-xs font-medium text-[#dce6f2] hover:border-[#10d9a3] hover:text-[#10d9a3] cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  Download Sender (.py)
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {isNativeAndroid() && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const plugin = getSheldonNetworkPlugin();
+                        if (!plugin) return;
+                        setWolStatus('Sending...');
+                        try {
+                          const res = await plugin.sendWolPacket({
+                            mac: wolPreview!.cleanMac,
+                            broadcast: wolBroadcast,
+                            port: wolPort,
+                          });
+                          setWolStatus(`Magic Packet sent to ${res.target}`);
+                        } catch (err) {
+                          setWolStatus(err instanceof Error ? err.message : 'Failed to send');
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-[#10d9a3] px-3 py-1.5 text-xs font-semibold text-[#061310] hover:bg-[#24ecb6] cursor-pointer"
+                    >
+                      Send Magic Packet (UDP)
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const pyScript = `import socket\nmac = "${wolPreview!.cleanMac.replace(/:/g, '')}"\npayload = bytes.fromhex("FF"*6 + mac*16)\nwith socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:\n    s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)\n    s.sendto(payload, ("${wolBroadcast}", ${wolPort}))\nprint("Magic Packet sent!")\n`;
+                      downloadTextFile(`wol_${wolPreview!.cleanMac.replace(/:/g, '')}.py`, pyScript, 'text/x-python');
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-[#243445] bg-[#111923] px-3 py-1.5 text-xs font-medium text-[#dce6f2] hover:border-[#10d9a3] hover:text-[#10d9a3] cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Download Sender (.py)
+                  </button>
+                </div>
               </div>
+              {wolStatus && <div className="text-xs font-mono text-[#10d9a3]">{wolStatus}</div>}
               <pre className="rounded-md border border-[#1a2531] bg-[#0b1016] p-4 font-mono text-xs text-[#a9bdd1] overflow-x-auto">
                 {wolPreview.hexLines}
               </pre>

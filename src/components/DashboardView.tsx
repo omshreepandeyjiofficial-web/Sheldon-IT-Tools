@@ -145,7 +145,11 @@ export function DashboardView({ telemetry, discoveredCount, onNavigate, onExport
               <div>
                 <div className="text-xs text-[#7c92a8]">Runtime</div>
                 <div className="mt-1 text-sm font-mono font-medium text-[#eef4fb] truncate tabular-nums">
-                  {telemetry ? `Node ${telemetry.nodeVersion} · ${telemetry.cpuCount} vCPU` : '—'}
+                  {telemetry
+                    ? telemetry.nodeVersion === 'Native'
+                      ? `${telemetry.transport || 'Connected'} · ${telemetry.cpuCount} cores`
+                      : `Node ${telemetry.nodeVersion} · ${telemetry.cpuCount} vCPU`
+                    : '—'}
                 </div>
               </div>
             </div>
@@ -186,14 +190,26 @@ export function DashboardView({ telemetry, discoveredCount, onNavigate, onExport
           </div>
 
           <div className="mt-5 pt-3 border-t border-[#1a2531]">
-            <div className="text-xs text-[#7c92a8] mb-2">Detected IPv4 Interfaces</div>
+            <div className="text-xs text-[#7c92a8] mb-2">
+              {telemetry?.gateway
+                ? `Detected Network Interfaces · Gateway ${telemetry.gateway}`
+                : 'Detected IPv4 Interfaces'}
+            </div>
             <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs font-mono text-[#c5d4e3]">
-              {(telemetry?.interfaces ?? []).slice(0, 4).map((iface) => (
+              {(telemetry?.interfaces ?? []).filter((i) => !i.internal).slice(0, 4).map((iface) => (
                 <span key={`${iface.name}-${iface.address}`}>
                   {iface.name}: <span className="text-[#10d9a3]">{iface.address}</span>
                 </span>
               ))}
-              {(!telemetry || telemetry.interfaces.length === 0) && <span className="text-[#7c92a8]">Detecting interfaces...</span>}
+              {telemetry?.wifiSsid && (
+                <span>
+                  Wi-Fi: <span className="text-[#38bdf8]">{telemetry.wifiSsid}</span>
+                  {telemetry.wifiLinkMbps ? ` (${telemetry.wifiLinkMbps} Mbps)` : ''}
+                </span>
+              )}
+              {(!telemetry || telemetry.interfaces.filter((i) => !i.internal).length === 0) && (
+                <span className="text-[#7c92a8]">Detecting interfaces...</span>
+              )}
             </div>
           </div>
         </section>

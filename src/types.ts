@@ -89,10 +89,24 @@ export interface TelemetryData {
   memoryUsedBytes: number;
   memoryPercent: number;
   localIp: string;
+  gateway?: string;
+  transport?: string;
+  wifiSsid?: string;
+  wifiLinkMbps?: number;
+  dnsServers?: string[];
+  androidApi?: number;
+  subnets?: Array<{
+    name: string;
+    address: string;
+    prefix: number;
+    netmask: string;
+    cidr: string;
+  }>;
   interfaces: Array<{
     name: string;
     address: string;
     netmask: string;
+    prefix?: number;
     mac: string;
     internal: boolean;
   }>;
