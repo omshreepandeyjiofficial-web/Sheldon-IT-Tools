@@ -91,21 +91,28 @@ jobs:
         with:
           distribution: "temurin"
           java-version: "21"
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: |
+            platform-tools
+            platforms;android-35
+            build-tools;35.0.0
       - name: Install dependencies & build web bundle
         run: |
           npm install --legacy-peer-deps
           npm run build
       - name: Package Android APK with Capacitor
         run: |
-          npm install --no-save @capacitor/core@^7 @capacitor/cli@^7 @capacitor/android@^7
+          npm install --no-save --legacy-peer-deps @capacitor/core@^7 @capacitor/cli@^7 @capacitor/android@^7
           npx cap add android
           npx cap sync android
-          python3 -c 'import pathlib; p=pathlib.Path("android/app/src/main/AndroidManifest.xml"); t=p.read_text("utf-8"); perms=["android.permission.ACCESS_NETWORK_STATE","android.permission.ACCESS_WIFI_STATE"]; add="".join(f"    <uses-permission android:name=\"{x}\" />\n" for x in perms if x not in t); p.write_text(t.replace("<application", add+"    <application", 1), "utf-8") if add else None'
+          python3 -c 'import pathlib; p=pathlib.Path("android/app/src/main/AndroidManifest.xml"); t=p.read_text("utf-8"); perms=["android.permission.INTERNET","android.permission.ACCESS_NETWORK_STATE","android.permission.ACCESS_WIFI_STATE"]; add="".join(f"    <uses-permission android:name=\"{x}\" />\n" for x in perms if x not in t); q="    <queries><intent><action android:name=\"android.intent.action.VIEW\" /><data android:scheme=\"ssh\" /></intent></queries>\n" if "android:scheme=\"ssh\"" not in t else ""; t=t.replace("<application", add+q+"    <application", 1); p.write_text(t, "utf-8")'
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --no-daemon
           mkdir -p ../release-android
           cp app/build/outputs/apk/debug/app-debug.apk ../release-android/SheldonITTools-Android.apk
+          ls -lh ../release-android/SheldonITTools-Android.apk
       - uses: actions/upload-artifact@v4
         with:
           name: android-release
