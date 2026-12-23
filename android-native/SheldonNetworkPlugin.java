@@ -1665,7 +1665,7 @@ public class SheldonNetworkPlugin extends Plugin {
                 proc = new ProcessBuilder("/system/bin/ip", "neigh", "show").redirectErrorStream(true).start();
                 try (BufferedReader br = new BufferedReader(new InputStreamReader(proc.getInputStream()))) {
                     String line;
-                    Matcher macRe = Pattern.compile("([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})");
+                    Pattern macRe = Pattern.compile("([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})");
                     while ((line = br.readLine()) != null) {
                         String[] parts = line.trim().split("\\s+");
                         if (parts.length >= 4 && parts[0].contains(".")) {
