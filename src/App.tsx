@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import type { DiscoveredHost, ModuleId, TelemetryData } from './types';
 import { csvCell, downloadTextFile, escapeHtml } from './utils/network';
-import { getSheldonNetworkPlugin } from './utils/androidBridge';
+import { getAndroidRuntimeInfo, getSheldonNetworkPlugin } from './utils/androidBridge';
 import { DashboardView } from './components/DashboardView';
 import { IPSweeperView } from './components/IPSweeperView';
 import { NmapView } from './components/NmapView';
@@ -56,6 +56,7 @@ export default function App() {
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [exportNotice, setExportNotice] = useState('');
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
+  const runtimeInfo = getAndroidRuntimeInfo();
 
   useEffect(() => {
     let active = true;
@@ -220,11 +221,17 @@ export default function App() {
           })}
         </nav>
 
-        <div className="px-4 py-3 border-t border-[#1a2531] text-xs text-[#7c92a8] flex items-center justify-between">
-          <span>Worker State</span>
-          <span className={`font-mono ${scanActive ? 'text-[#f59e0b]' : 'text-[#10d9a3]'}`}>
-            {scanLabel}
-          </span>
+        <div className="px-4 py-3 border-t border-[#1a2531] text-xs text-[#7c92a8] space-y-1">
+          <div className="flex items-center justify-between">
+            <span>Worker State</span>
+            <span className={`font-mono ${scanActive ? 'text-[#f59e0b]' : 'text-[#10d9a3]'}`}>
+              {scanLabel}
+            </span>
+          </div>
+          <div className="flex items-center justify-between text-[11px] font-mono">
+            <span>{runtimeInfo.isNativeAndroid ? 'Android Native' : 'Web Preview'}</span>
+            <span className="text-[#c5d4e3]">{runtimeInfo.version}</span>
+          </div>
         </div>
       </aside>
 
@@ -265,6 +272,10 @@ export default function App() {
                 );
               })}
             </nav>
+            <div className="px-4 py-3 border-t border-[#1a2531] text-[11px] font-mono text-[#7c92a8] flex items-center justify-between">
+              <span>{runtimeInfo.isNativeAndroid ? 'Android Native' : 'Web Preview'}</span>
+              <span className="text-[#10d9a3]">{runtimeInfo.version}</span>
+            </div>
           </aside>
         </div>
       )}

@@ -1,4 +1,7 @@
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import type { DNSLookupResult, DiscoveredHost, PortScanRow, SSLInspectResult, TelemetryData } from '../types';
+
+export const APP_BUILD_VERSION = 'v1.4.0';
 
 export interface AndroidTelemetry extends TelemetryData {
   gateway?: string;
@@ -23,7 +26,19 @@ export interface ScanProgressEvent {
   host?: DiscoveredHost;
 }
 
-interface NativePluginLike {
+export interface SshOutputEvent {
+  data: string;
+}
+
+export interface SshClosedEvent {
+  reason: string;
+}
+
+export interface PluginListenerHandleLike {
+  remove: () => Promise<void>;
+}
+
+export interface SheldonNetworkPluginInterface {
   getNetworkTelemetry(): Promise<AndroidTelemetry>;
   scanNetwork(options: {
     targets: string[];
@@ -60,54 +75,73 @@ interface NativePluginLike {
     saved: boolean;
     location: string;
   }>;
-  addListener?(
-    eventName: string,
+  sshConnect(options: {
+    host: string;
+    port: number;
+    username: string;
+    password?: string;
+    privateKey?: string;
+  }): Promise<{
+    connected: boolean;
+    fingerprint: string;
+    host: string;
+    username: string;
+    port: number;
+  }>;
+  sshSend(options: { data: string }): Promise<{ sent: boolean }>;
+  sshDisconnect(): Promise<{ disconnected: boolean }>;
+  addListener(
+    eventName: 'scanProgress',
     listenerFunc: (event: ScanProgressEvent) => void
-  ): Promise<{ remove: () => Promise<void> }>;
+  ): Promise<PluginListenerHandleLike>;
+  addListener(
+    eventName: 'sshOutput',
+    listenerFunc: (event: SshOutputEvent) => void
+  ): Promise<PluginListenerHandleLike>;
+  addListener(
+    eventName: 'sshClosed',
+    listenerFunc: (event: SshClosedEvent) => void
+  ): Promise<PluginListenerHandleLike>;
 }
 
-interface CapacitorWindow {
-  Capacitor?: {
-    isNativePlatform?: () => boolean;
-    getPlatform?: () => string;
-    Plugins?: {
-      SheldonNetwork?: NativePluginLike;
-    };
-    nativePromise?: <T>(pluginName: string, methodName: string, options?: unknown) => Promise<T>;
-  };
-}
-
-function getCap() {
-  return (window as unknown as CapacitorWindow).Capacitor;
-}
+// Official Capacitor 7 plugin registration (replaces unreliable window.Capacitor.Plugins lookup)
+export const SheldonNetwork = registerPlugin<SheldonNetworkPluginInterface>('SheldonNetwork');
 
 export function isNativeAndroid(): boolean {
-  const cap = getCap();
-  if (!cap) return false;
-  const isNative = cap.isNativePlatform?.() ?? false;
-  const platform = cap.getPlatform?.() ?? '';
-  return Boolean(isNative && platform === 'android');
+  try {
+    return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+  } catch {
+    return false;
+  }
 }
 
-export function getSheldonNetworkPlugin(): NativePluginLike | null {
+export function getSheldonNetworkPlugin(): SheldonNetworkPluginInterface | null {
   if (!isNativeAndroid()) return null;
-  const cap = getCap();
-  if (cap?.Plugins?.SheldonNetwork) return cap.Plugins.SheldonNetwork;
-  if (cap?.nativePromise) {
-    const np = cap.nativePromise;
-    return {
-      getNetworkTelemetry: () => np('SheldonNetwork', 'getNetworkTelemetry', {}),
-      scanNetwork: (opts) => np('SheldonNetwork', 'scanNetwork', opts),
-      stopScan: () => np('SheldonNetwork', 'stopScan', {}),
-      scanPorts: (opts) => np('SheldonNetwork', 'scanPorts', opts),
-      pingHost: (opts) => np('SheldonNetwork', 'pingHost', opts),
-      sendWolPacket: (opts) => np('SheldonNetwork', 'sendWolPacket', opts),
-      dnsLookup: (opts) => np('SheldonNetwork', 'dnsLookup', opts),
-      inspectSsl: (opts) => np('SheldonNetwork', 'inspectSsl', opts),
-      saveTextFile: (opts) => np('SheldonNetwork', 'saveTextFile', opts),
-    };
+  return SheldonNetwork;
+}
+
+export function getAndroidRuntimeInfo(): {
+  isNativeAndroid: boolean;
+  platform: string;
+  version: string;
+  pluginAvailable: boolean;
+} {
+  let platform = 'web';
+  let native = false;
+  let pluginAvailable = false;
+  try {
+    platform = Capacitor.getPlatform();
+    native = Capacitor.isNativePlatform();
+    pluginAvailable = native && platform === 'android';
+  } catch {
+    // non-Capacitor browser
   }
-  return null;
+  return {
+    isNativeAndroid: native && platform === 'android',
+    platform,
+    version: APP_BUILD_VERSION,
+    pluginAvailable,
+  };
 }
 
 export async function androidDnsLookupFull(hostname: string): Promise<DNSLookupResult> {
@@ -158,7 +192,6 @@ export function parseCustomPorts(flags: string): number[] | undefined {
   if (!m) return undefined;
   const spec = m[1];
   if (spec === '-') {
-    // Cap -p- on mobile to high-value TCP ports
     return undefined;
   }
   const set = new Set<number>();

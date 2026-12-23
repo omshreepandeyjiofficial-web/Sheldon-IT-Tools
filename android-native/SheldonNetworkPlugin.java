@@ -24,6 +24,10 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.jcraft.jsch.ChannelShell;
+import com.jcraft.jsch.HostKey;
+import com.jcraft.jsch.JSch;
+import com.jcraft.jsch.Session;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -96,10 +100,15 @@ public class SheldonNetworkPlugin extends Plugin {
 
     private final AtomicBoolean scanCancelled = new AtomicBoolean(false);
     private final ExecutorService ioExecutor = Executors.newCachedThreadPool();
+    private volatile Session sshSession = null;
+    private volatile ChannelShell sshChannel = null;
+    private volatile OutputStream sshStdin = null;
+    private static final Pattern ANSI_ESCAPE_PATTERN = Pattern.compile("\u001B\\[[0-9;?]*[ -/]*[@-~]");
 
     @Override
     protected void handleOnDestroy() {
         scanCancelled.set(true);
+        closeSshQuietly();
         ioExecutor.shutdownNow();
         super.handleOnDestroy();
     }
@@ -813,6 +822,145 @@ public class SheldonNetworkPlugin extends Plugin {
                 call.reject("Could not save file: " + e.getMessage(), e);
             }
         });
+    }
+
+    @PluginMethod
+    public void sshConnect(PluginCall call) {
+        String host = call.getString("host", "").trim();
+        int port = call.getInt("port", 22);
+        String username = call.getString("username", "").trim();
+        String password = call.getString("password", "");
+        String privateKey = call.getString("privateKey", "");
+
+        if (host.isEmpty() || username.isEmpty()) {
+            call.reject("Host and username are required for SSH.");
+            return;
+        }
+        ioExecutor.execute(() -> {
+            closeSshQuietly();
+            try {
+                JSch jsch = new JSch();
+                if (privateKey != null && !privateKey.trim().isEmpty()) {
+                    byte[] keyBytes = privateKey.getBytes(StandardCharsets.UTF_8);
+                    byte[] passBytes = (password != null && !password.isEmpty())
+                        ? password.getBytes(StandardCharsets.UTF_8)
+                        : null;
+                    jsch.addIdentity("sheldon-key", keyBytes, null, passBytes);
+                }
+                Session session = jsch.getSession(username, host, Math.max(1, Math.min(65535, port)));
+                if (password != null && !password.isEmpty()) {
+                    session.setPassword(password);
+                }
+                session.setConfig("StrictHostKeyChecking", "no");
+                session.setConfig("PreferredAuthentications", "publickey,keyboard-interactive,password");
+                session.setTimeout(10000);
+                session.connect(10000);
+
+                String fingerprint = "unknown";
+                try {
+                    HostKey hk = session.getHostKey();
+                    if (hk != null) {
+                        fingerprint = hk.getFingerPrint(jsch);
+                    }
+                } catch (Exception ignored) {
+                }
+
+                ChannelShell channel = (ChannelShell) session.openChannel("shell");
+                channel.setPtyType("xterm-256color");
+                channel.setPtySize(120, 36, 960, 720);
+                InputStream in = channel.getInputStream();
+                OutputStream out = channel.getOutputStream();
+                channel.connect(8000);
+
+                sshSession = session;
+                sshChannel = channel;
+                sshStdin = out;
+
+                // Stream live SSH output back to the WebView terminal
+                ioExecutor.execute(() -> {
+                    byte[] buf = new byte[4096];
+                    try {
+                        while (sshChannel == channel && !channel.isClosed()) {
+                            int n = in.read(buf);
+                            if (n < 0) break;
+                            if (n > 0) {
+                                String raw = new String(buf, 0, n, StandardCharsets.UTF_8);
+                                String clean = ANSI_ESCAPE_PATTERN.matcher(raw).replaceAll("");
+                                JSObject ev = new JSObject();
+                                ev.put("data", clean);
+                                notifyListeners("sshOutput", ev);
+                            }
+                        }
+                    } catch (Exception ignored) {
+                    } finally {
+                        if (sshChannel == channel) {
+                            closeSshQuietly();
+                            JSObject closed = new JSObject();
+                            closed.put("reason", "Session closed by remote host.");
+                            notifyListeners("sshClosed", closed);
+                        }
+                    }
+                });
+
+                JSObject ret = new JSObject();
+                ret.put("connected", true);
+                ret.put("fingerprint", fingerprint);
+                ret.put("host", host);
+                ret.put("username", username);
+                ret.put("port", port);
+                call.resolve(ret);
+            } catch (Exception e) {
+                closeSshQuietly();
+                call.reject("SSH connection failed: " + e.getMessage(), e);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void sshSend(PluginCall call) {
+        String data = call.getString("data", "");
+        OutputStream out = sshStdin;
+        if (out == null || sshChannel == null || sshChannel.isClosed()) {
+            call.reject("SSH session is not connected.");
+            return;
+        }
+        ioExecutor.execute(() -> {
+            try {
+                out.write(data.getBytes(StandardCharsets.UTF_8));
+                out.flush();
+                JSObject ret = new JSObject();
+                ret.put("sent", true);
+                call.resolve(ret);
+            } catch (Exception e) {
+                call.reject("Failed to send SSH data: " + e.getMessage(), e);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void sshDisconnect(PluginCall call) {
+        closeSshQuietly();
+        JSObject ret = new JSObject();
+        ret.put("disconnected", true);
+        call.resolve(ret);
+    }
+
+    private synchronized void closeSshQuietly() {
+        try {
+            if (sshStdin != null) sshStdin.close();
+        } catch (Exception ignored) {
+        }
+        try {
+            if (sshChannel != null) sshChannel.disconnect();
+        } catch (Exception ignored) {
+        }
+        try {
+            if (sshSession != null) sshSession.disconnect();
+        } catch (Exception ignored) {
+        }
+        sshStdin = null;
+        sshChannel = null;
+        sshSession = null;
     }
 
     // ---- Helpers ----

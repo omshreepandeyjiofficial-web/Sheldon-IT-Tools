@@ -127,19 +127,46 @@ jobs:
       - name: Build web bundle
         run: npm run build
       - name: Install Capacitor 7 CLI and Android platform
-        run: npm install --no-save --no-audit --no-fund --legacy-peer-deps @capacitor/core@^7 @capacitor/cli@^7 @capacitor/android@^7
+        run: npm install --no-save --no-audit --no-fund --legacy-peer-deps @capacitor/cli@^7 @capacitor/android@^7
       - name: Generate and sync Capacitor Android project
         run: |
           rm -rf android
           npx --no-install cap add android
           npx --no-install cap sync android
-      - name: Install native Android network scanner plugin
+      - name: Install native Android network scanner plugin & bundle JSch SSH library
         run: |
           PKG_DIR="android/app/src/main/java/com/sheldon/ittools"
           mkdir -p "$PKG_DIR"
           cp -f android-native/SheldonNetworkPlugin.java "$PKG_DIR/SheldonNetworkPlugin.java"
           cp -f android-native/MainActivity.java "$PKG_DIR/MainActivity.java"
           ls -la "$PKG_DIR"
+          python3 - <<'PY'
+          import pathlib, re
+
+          gradle = pathlib.Path("android/app/build.gradle")
+          if not gradle.exists():
+              raise FileNotFoundError(f"Missing {gradle}")
+          text = gradle.read_text(encoding="utf-8")
+
+          # Bump APK version so Android cleanly upgrades over older installs
+          text = re.sub(r'versionCode\s+\d+', 'versionCode 4', text, count=1)
+          text = re.sub(r'versionName\s+"[^"]+"', 'versionName "1.4.0"', text, count=1)
+
+          # Bundle pure-Java maintained OpenSSH client (JSch) directly inside the APK
+          dep = "    implementation 'com.github.mwiede:jsch:2.28.9'"
+          if "com.github.mwiede:jsch" not in text:
+              marker = "dependencies {"
+              idx = text.find(marker)
+              if idx < 0:
+                  raise RuntimeError("Could not find dependencies block in android/app/build.gradle")
+              insert_at = idx + len(marker)
+              text = text[:insert_at] + "\n" + dep + text[insert_at:]
+
+          gradle.write_text(text, encoding="utf-8")
+          assert "com.github.mwiede:jsch:2.28.9" in gradle.read_text(encoding="utf-8")
+          assert 'versionName "1.4.0"' in gradle.read_text(encoding="utf-8")
+          print("Patched android/app/build.gradle with JSch 2.28.9 and version 1.4.0")
+          PY
       - name: Configure Android permissions and ssh:// intent
         run: |
           python3 - <<'PY'
@@ -221,7 +248,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
           else
-            echo "tag=v1.3.0" >> "$GITHUB_OUTPUT"
+            echo "tag=v1.4.0" >> "$GITHUB_OUTPUT"
           fi
       - name: Publish Windows, Linux, and Android Releases
         uses: softprops/action-gh-release@v2
@@ -233,14 +260,14 @@ jobs:
           fail_on_unmatched_files: false
           body: |
             ## What's New in ${{ steps.meta.outputs.tag }}
-            - **Real Native Android Networking Engine**: Added a built-in native Android plugin (`SheldonNetworkPlugin`) so the `.apk` now reads your phone's real Wi-Fi/Ethernet/VPN interfaces, gateway, RAM, CPU, and uptime directly—no backend server needed.
-            - **Live Android Device Discovery**: Sweeps real LAN/Wi-Fi/VPN hosts using ICMP ping, parallel TCP probes, SSDP/UPnP multicast, mDNS, NetBIOS, reverse DNS, and service banner grabbing (best-effort ARP MACs on Android 8–9/rooted; Android 10+ enforces OS MAC restrictions).
-            - **Live Android Tools**: Real TCP port scanner, real continuous ICMP/TCP Ping Monitor, real TLS/SSL certificate inspector, native DNS + Cloudflare DoH lookup, real UDP Wake-on-LAN sender, and direct Downloads folder export.
-            - Rebuilt **SSH & ROS 2 Terminal** with `ssh user@host`, command history, ROS 2 quick commands, `ssh://` deep-link launcher, and RViz2 scripts.
+            - **Fixed Android Native Bridge**: Switched to official Capacitor 7 `registerPlugin()` from `@capacitor/core` so the APK now actually executes real native networking instead of falling back to web preview templates.
+            - **Bundled Real OpenSSH Client Inside APK**: Added `com.github.mwiede:jsch:2.28.9` directly inside the Android APK so `ssh user@host` (including ROS 2 CLI commands like `ros2 node list`, `ros2 topic list`, `colcon build`, and `Ctrl+C`) runs live over TCP port 22 directly from the phone.
+            - **Full Native Android Engine Bundled Inside**: Real Wi-Fi/Ethernet/VPN/gateway telemetry, multi-stage LAN discovery (ICMP, TCP, SSDP/UPnP, mDNS, NetBIOS, banner grabbing), real TCP port scanner, real Ping Monitor, real TLS/SSL inspector, DNS + DoH lookup, UDP Wake-on-LAN sender, and Downloads folder export.
+            - **Visible Build Badge**: Shows `Android Native v1.4.0` vs `Web Preview v1.4.0` right inside the app so you can immediately verify you are running the live native APK.
 
             ## Downloads for End Users
 
-            - **Android (`SheldonITTools-Android.apk`)**: Install on Android 8+ phones or tablets for live LAN/Wi-Fi device discovery, TCP port scanning, real ping monitoring, TLS/DNS inspection, Wake-on-LAN UDP sender, subnet math, `.pcap` viewer, and SSH/ROS 2 workflows.
+            - **Android (`SheldonITTools-Android.apk`)**: Self-contained Android 8+ APK with bundled native networking & SSH packages (no Termux required for SSH CLI or LAN discovery).
             - **Windows Portable (`SheldonITTools-Portable.exe`)**: Single-file standalone executable — double-click to run with no installation required.
             - **Windows Offline Installer (`SheldonITTools-Offline-Setup.exe`)**: Full setup wizard bundling Nmap and Npcap offline prerequisites.
             - **Ubuntu / Debian (`sheldon-it-tools_1.0.0_amd64.deb`)**: Install with `sudo apt install ./sheldon-it-tools_1.0.0_amd64.deb`.

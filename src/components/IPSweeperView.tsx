@@ -8,7 +8,11 @@ import {
   expandIpTargets,
   lookupMacVendor,
 } from '../utils/network';
-import { getSheldonNetworkPlugin, isNativeAndroid } from '../utils/androidBridge';
+import {
+  getAndroidRuntimeInfo,
+  getSheldonNetworkPlugin,
+  isNativeAndroid,
+} from '../utils/androidBridge';
 
 interface IPSweeperViewProps {
   hosts: DiscoveredHost[];
@@ -278,8 +282,11 @@ export function IPSweeperView({
   const [selectedIp, setSelectedIp] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
   const [progress, setProgress] = useState({ current: 0, total: 0 });
+  const runtimeInfo = getAndroidRuntimeInfo();
   const [logs, setLogs] = useState<string[]>([
-    'Ready. Choose All Connected Networks, IP Range, or CIDR / Wildcard / Multi-Target / IPv6.',
+    runtimeInfo.isNativeAndroid
+      ? `Ready (${runtimeInfo.version} Android Native). Live ICMP, TCP, SSDP/UPnP, mDNS, NetBIOS & banner scanner active.`
+      : `Web Preview (${runtimeInfo.version}): Browser sandbox cannot send raw LAN probes. Install SheldonITTools-Android.apk (${runtimeInfo.version}) or Windows/Linux Desktop for live device discovery.`,
   ]);
   const cancelRef = useRef(false);
 
@@ -688,6 +695,21 @@ export function IPSweeperView({
   return (
     <div className="space-y-5">
       <section className="rounded-lg border border-[#1d2936] bg-[#0f151d] p-5 space-y-4">
+        <div
+          className={`flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs font-mono ${
+            runtimeInfo.isNativeAndroid
+              ? 'border-[#1d4e43] bg-[#0d211f] text-[#10d9a3]'
+              : 'border-[#5c4319] bg-[#21190c] text-[#fbbf24]'
+          }`}
+        >
+          <span>
+            {runtimeInfo.isNativeAndroid
+              ? `LIVE SCANNER · ${runtimeInfo.version} · ${telemetry?.transport || 'Connected'}${telemetry?.localIp ? ` · ${telemetry.localIp}` : ''}${telemetry?.gateway ? ` · GW ${telemetry.gateway}` : ''}`
+              : `WEB PREVIEW (${runtimeInfo.version}) · Simulated hosts only — open the Android APK (${runtimeInfo.version}) or Desktop app for real network discovery`}
+          </span>
+          <span className="text-[11px] opacity-80">platform={runtimeInfo.platform}</span>
+        </div>
+
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="inline-flex flex-wrap rounded-md border border-[#1d2936] bg-[#0b1016] p-1 gap-0.5">
             {(

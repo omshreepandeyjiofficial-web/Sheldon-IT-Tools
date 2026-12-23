@@ -12,6 +12,12 @@ import {
 } from 'lucide-react';
 import type { SSHProfile } from '../types';
 import { downloadTextFile } from '../utils/network';
+import {
+  getAndroidRuntimeInfo,
+  getSheldonNetworkPlugin,
+  isNativeAndroid,
+  type PluginListenerHandleLike,
+} from '../utils/androidBridge';
 
 interface SSHDeployerViewProps {
   initialHost: string;
@@ -209,6 +215,11 @@ export function SSHDeployerView({ initialHost }: SSHDeployerViewProps) {
   const [activeTab, setActiveTab] = useState<'terminal' | 'installer' | 'platforms'>('terminal');
 
   // Terminal state
+  const runtimeInfo = getAndroidRuntimeInfo();
+  const nativeAndroid = isNativeAndroid();
+  const [sshPassword, setSshPassword] = useState('');
+  const [liveSsh, setLiveSsh] = useState(false);
+  const [connecting, setConnecting] = useState(false);
   const [connected, setConnected] = useState(false);
   const [rosSourced, setRosSourced] = useState(false);
   const [cwd, setCwd] = useState('~');
@@ -216,8 +227,10 @@ export function SSHDeployerView({ initialHost }: SSHDeployerViewProps) {
   const [history, setHistory] = useState<string[]>([]);
   const [historyIdx, setHistoryIdx] = useState(-1);
   const [nextId, setNextId] = useState(10);
+  const sshOutListenerRef = useRef<PluginListenerHandleLike | null>(null);
+  const sshCloseListenerRef = useRef<PluginListenerHandleLike | null>(null);
   const [lines, setLines] = useState<TerminalEntry[]>([
-    { id: 1, kind: 'accent', text: 'Sheldon IT Tools — SSH & ROS 2 Remote Terminal' },
+    { id: 1, kind: 'accent', text: `Sheldon IT Tools — SSH & ROS 2 Remote Terminal (${runtimeInfo.version})` },
     {
       id: 2,
       kind: 'info',
@@ -226,7 +239,9 @@ export function SSHDeployerView({ initialHost }: SSHDeployerViewProps) {
     {
       id: 3,
       kind: 'info',
-      text: 'Note: Browsers & Android WebView cannot open raw TCP port 22 directly. Use "Open Native SSH" on Android (Termux/ConnectBot) or the Desktop EXE/.deb for live Paramiko SSH + X11 RViz2.',
+      text: nativeAndroid
+        ? 'Native Android SSH engine (JSch 2.28.9) is bundled inside this APK. Enter your password (kept in memory only) and tap Connect SSH for a live robot shell.'
+        : 'Web Preview mode: Open the Android APK (v1.4.0) or Windows/Linux Desktop EXE/.deb for a live TCP port 22 SSH shell.',
     },
   ]);
 
@@ -268,6 +283,17 @@ export function SSHDeployerView({ initialHost }: SSHDeployerViewProps) {
   useEffect(() => {
     termEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [lines]);
+
+  useEffect(() => {
+    return () => {
+      void sshOutListenerRef.current?.remove().catch(() => {});
+      void sshCloseListenerRef.current?.remove().catch(() => {});
+      const plugin = getSheldonNetworkPlugin();
+      if (plugin) {
+        void plugin.sshDisconnect().catch(() => {});
+      }
+    };
+  }, []);
 
   const appendLines = (entries: Array<{ kind: TerminalEntry['kind']; text: string }>) => {
     setNextId((prev) => {
@@ -339,7 +365,18 @@ export function SSHDeployerView({ initialHost }: SSHDeployerViewProps) {
     setProfiles((prev) => prev.filter((p) => p.id !== id));
   };
 
-  const connectFromFields = (override?: {
+  const cleanupSshListeners = async () => {
+    if (sshOutListenerRef.current) {
+      await sshOutListenerRef.current.remove().catch(() => {});
+      sshOutListenerRef.current = null;
+    }
+    if (sshCloseListenerRef.current) {
+      await sshCloseListenerRef.current.remove().catch(() => {});
+      sshCloseListenerRef.current = null;
+    }
+  };
+
+  const connectFromFields = async (override?: {
     host: string;
     username: string;
     port: number;
@@ -363,26 +400,84 @@ export function SSHDeployerView({ initialHost }: SSHDeployerViewProps) {
     setPort(p);
     setKeyPath(k);
     setX11Forward(x);
-    setConnected(true);
-    setCwd('~');
-    setRosSourced(rosDistro !== 'none');
     setActiveTab('terminal');
 
     const cmdDisplay = `ssh ${x ? '-X ' : ''}${k ? `-i ${k} ` : ''}${p !== 22 ? `-p ${p} ` : ''}${u}@${h}`;
     setQuickCmd(cmdDisplay);
 
+    const nativePlugin = getSheldonNetworkPlugin();
+    if (nativePlugin) {
+      setConnecting(true);
+      await cleanupSshListeners();
+      appendLines([
+        { kind: 'prompt', text: `sheldon@android:~$ ${cmdDisplay}` },
+        { kind: 'info', text: `Connecting live via bundled JSch SSH to ${u}@${h}:${p}...` },
+      ]);
+      try {
+        sshOutListenerRef.current = await nativePlugin.addListener('sshOutput', (ev) => {
+          if (ev.data) {
+            appendLines([{ kind: 'stdout', text: ev.data }]);
+          }
+        });
+        sshCloseListenerRef.current = await nativePlugin.addListener('sshClosed', (ev) => {
+          setLiveSsh(false);
+          setConnected(false);
+          appendLines([{ kind: 'info', text: ev.reason || `SSH session to ${h} closed.` }]);
+        });
+
+        const res = await nativePlugin.sshConnect({
+          host: h,
+          port: p,
+          username: u,
+          password: sshPassword,
+        });
+
+        setConnected(true);
+        setLiveSsh(true);
+        setCwd('~');
+        setRosSourced(rosDistro !== 'none');
+        appendLines([
+          {
+            kind: 'accent',
+            text: `LIVE SSH connected to ${res.username}@${res.host}:${res.port} (host key ${res.fingerprint})`,
+          },
+        ]);
+        if (override?.remoteCmd) {
+          await nativePlugin.sshSend({ data: `${override.remoteCmd}\n` });
+        }
+      } catch (err) {
+        await cleanupSshListeners();
+        setLiveSsh(false);
+        setConnected(false);
+        appendLines([
+          {
+            kind: 'stderr',
+            text: `${err instanceof Error ? err.message : 'SSH connection failed.'} (Check IP, port 22, username, password, and same Wi-Fi/LAN.)`,
+          },
+        ]);
+      } finally {
+        setConnecting(false);
+      }
+      return;
+    }
+
+    setConnected(true);
+    setLiveSsh(false);
+    setCwd('~');
+    setRosSourced(rosDistro !== 'none');
+
     const intro: Array<{ kind: TerminalEntry['kind']; text: string }> = [
       { kind: 'prompt', text: `sheldon@local:~$ ${cmdDisplay}` },
       {
         kind: 'accent',
-        text: `Connected to ${u}@${h}:${p} (preview session · X11 ${x ? 'enabled' : 'disabled'})`,
+        text: `Preview session for ${u}@${h}:${p} (Web browser cannot open TCP port 22 — use Android APK v1.4.0 or Desktop app for live SSH).`,
       },
       {
         kind: 'stdout',
         text:
           rosDistro !== 'none'
-            ? `ROS 2 ${rosDistro.toUpperCase()} environment ready (source /opt/ros/${rosDistro}/setup.bash). Try: rviz2, ros2 node list, ros2 topic list, rqt_graph`
-            : 'Linux shell ready. Try: help, whoami, uname -a, ip a, ls -la, or exit',
+            ? `ROS 2 ${rosDistro.toUpperCase()} preview ready. Try: rviz2, ros2 node list, ros2 topic list, rqt_graph`
+            : 'Preview shell ready. Try: help, whoami, uname -a, ip a, ls -la, or exit',
       },
     ];
     appendLines(intro);
@@ -399,7 +494,7 @@ export function SSHDeployerView({ initialHost }: SSHDeployerViewProps) {
       appendLines([{ kind: 'stderr', text: parsed.error || 'Could not parse SSH command.' }]);
       return;
     }
-    connectFromFields({
+    void connectFromFields({
       host: parsed.host,
       username: parsed.username || username || 'ubuntu',
       port: parsed.port ?? 22,
@@ -410,8 +505,14 @@ export function SSHDeployerView({ initialHost }: SSHDeployerViewProps) {
   };
 
   const handleDisconnect = () => {
-    if (!connected) return;
+    const plugin = getSheldonNetworkPlugin();
+    if (liveSsh && plugin) {
+      void plugin.sshDisconnect().catch(() => {});
+      void cleanupSshListeners();
+    }
+    if (!connected && !liveSsh) return;
     setConnected(false);
+    setLiveSsh(false);
     setRosSourced(false);
     setCwd('~');
     appendLines([{ kind: 'info', text: `Connection to ${host} closed.` }]);
@@ -459,7 +560,7 @@ export function SSHDeployerView({ initialHost }: SSHDeployerViewProps) {
         appendLines([{ kind: 'stderr', text: parsed.error || 'Usage: ssh [-p port] [-i key] [-X] user@host' }]);
         return;
       }
-      connectFromFields({
+      void connectFromFields({
         host: parsed.host,
         username: parsed.username || u,
         port: parsed.port ?? 22,
@@ -468,6 +569,25 @@ export function SSHDeployerView({ initialHost }: SSHDeployerViewProps) {
         remoteCmd: parsed.remoteCmd,
       });
       return;
+    }
+
+    // Real live Android SSH shell passthrough
+    if (liveSsh && isConn) {
+      const plugin = getSheldonNetworkPlugin();
+      if (plugin) {
+        void plugin.sshSend({ data: `${cmd}\n` }).catch((err) => {
+          appendLines([{ kind: 'stderr', text: err instanceof Error ? err.message : 'Failed to send SSH command.' }]);
+        });
+        if (cmd === 'rviz2' || cmd.startsWith('rviz2 ')) {
+          appendLines([
+            {
+              kind: 'info',
+              text: 'Note: GUI windows like RViz2 need an X11 display (Termux:X11), Foxglove Bridge (ws://ROBOT_IP:8765), or noVNC browser desktop on Android.',
+            },
+          ]);
+        }
+        return;
+      }
     }
 
     if (cmd === 'help') {
@@ -637,13 +757,21 @@ export function SSHDeployerView({ initialHost }: SSHDeployerViewProps) {
   };
 
   const handleControlKey = (key: 'C' | 'D' | 'L' | 'TAB' | 'UP' | 'DOWN') => {
+    const plugin = getSheldonNetworkPlugin();
     if (key === 'L') {
       setLines([]);
     } else if (key === 'C') {
+      if (liveSsh && plugin) {
+        void plugin.sshSend({ data: '\u0003' }).catch(() => {});
+      }
       appendLines([{ kind: 'stderr', text: '^C' }]);
       setTermInput('');
     } else if (key === 'D') {
-      if (connected) handleDisconnect();
+      if (liveSsh && plugin) {
+        void plugin.sshSend({ data: '\u0004' }).catch(() => {});
+      } else if (connected) {
+        handleDisconnect();
+      }
     } else if (key === 'TAB') {
       const match = AUTOCOMPLETE_CMDS.find((c) => c.toLowerCase().startsWith(termInput.toLowerCase()));
       if (match) setTermInput(match);
@@ -801,12 +929,25 @@ export function SSHDeployerView({ initialHost }: SSHDeployerViewProps) {
             />
           </div>
 
+          {nativeAndroid && (
+            <input
+              type="password"
+              value={sshPassword}
+              onChange={(e) => setSshPassword(e.target.value)}
+              placeholder="Password (in-memory only)"
+              aria-label="SSH password"
+              autoComplete="off"
+              className="w-44 rounded-md border border-[#223040] bg-[#06090d] px-3 py-2 text-xs font-mono text-[#eef4fb] focus:border-[#10d9a3] focus:outline-none"
+            />
+          )}
+
           <button
             type="submit"
-            className="inline-flex items-center gap-1.5 rounded-md bg-[#10d9a3] px-4 py-2 text-xs font-semibold text-[#061310] hover:bg-[#24ecb6] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            disabled={connecting}
+            className="inline-flex items-center gap-1.5 rounded-md bg-[#10d9a3] px-4 py-2 text-xs font-semibold text-[#061310] hover:bg-[#24ecb6] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Play className="w-3.5 h-3.5" />
-            {connected ? 'Reconnect' : 'Connect SSH'}
+            {connecting ? 'Connecting...' : connected ? 'Reconnect' : 'Connect SSH'}
           </button>
 
           {connected && (
