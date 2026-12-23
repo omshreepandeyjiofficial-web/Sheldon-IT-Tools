@@ -72,6 +72,8 @@ export interface SSHProfile {
   port: number;
   username: string;
   keyPath: string;
+  rosDistro?: 'humble' | 'jazzy' | 'iron' | 'none';
+  x11Forward?: boolean;
 }
 
 export interface TelemetryData {

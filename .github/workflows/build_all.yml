@@ -125,7 +125,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
           else
-            echo "tag=v1.1.0" >> "$GITHUB_OUTPUT"
+            echo "tag=v1.2.0" >> "$GITHUB_OUTPUT"
           fi
       - name: Publish Windows, Linux, and Android Releases
         uses: softprops/action-gh-release@v2
@@ -135,13 +135,17 @@ jobs:
           make_latest: "true"
           prerelease: false
           body: |
+            ## What's New in ${{ steps.meta.outputs.tag }}
+            - Rebuilt **SSH & ROS 2 Terminal** supporting direct commands like `ssh alp-100-sb@192.168.1.140` (`-p`, `-i`, `-X/-Y`), command history, Tab completion, touch control keys, and saved robot profiles (passwords never stored).
+            - Added **ROS 2 & RViz2** workflow across all platforms: X11 forwarding launcher on Windows/Linux Desktop, Termux + Termux:X11 & `ssh://` deep-link launcher on Android, plus **Foxglove Bridge** and **noVNC** browser RViz2 installer scripts.
+
             ## Downloads for End Users
 
             - **Windows Portable (`SheldonITTools-Portable.exe`)**: Single-file standalone executable — double-click to run with no installation required.
             - **Windows Offline Installer (`SheldonITTools-Offline-Setup.exe`)**: Full setup wizard bundling Nmap and Npcap offline prerequisites.
             - **Ubuntu / Debian (`sheldon-it-tools_1.0.0_amd64.deb`)**: Install with `sudo apt install ./sheldon-it-tools_1.0.0_amd64.deb`.
             - **Air-Gapped Linux Bundle (`sheldon-linux-offline-bundle.tar.gz`)**: Extract and run `./install-offline.sh` on offline Ubuntu/Debian machines.
-            - **Android (`SheldonITTools-Android.apk`)**: Install on Android 8+ phones or tablets for offline subnet calculation, password/hash lab, `.pcap` packet viewer, Wake-on-LAN builder, IP range exports, Nmap CLI builder, and ROS 2 / Linux script generation. (Live server SSL/DNS probes require a backend server, and raw Layer-2 ARP/packet capture requires a rooted device or desktop app.)
+            - **Android (`SheldonITTools-Android.apk`)**: Install on Android 8+ phones or tablets for offline subnet calculation, password/hash lab, `.pcap` packet viewer, Wake-on-LAN builder, IP range exports, Nmap CLI builder, SSH/ROS 2 terminal & `ssh://` launcher, and RViz2 scripts. (Raw Layer-2 ARP/packet capture and direct TCP port 22 require Termux/native apps or the desktop suite.)
           files: |
             release-assets/SheldonITTools-Portable.exe
             release-assets/SheldonITTools-Offline-Setup.exe
