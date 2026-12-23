@@ -28,6 +28,7 @@ import { PingMonitorView } from './components/PingMonitorView';
 import { SSHDeployerView } from './components/SSHDeployerView';
 import { ToolkitView } from './components/ToolkitView';
 import { PackagesView } from './components/PackagesView';
+import { PWAInstallButton } from './components/PWAInstallButton';
 
 const NAV_ITEMS: Array<{ id: ModuleId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -275,7 +276,9 @@ export default function App() {
             </div>
           </div>
 
-          <div className="relative shrink-0" ref={exportMenuRef}>
+          <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton />
+            <div className="relative shrink-0" ref={exportMenuRef}>
             <button
               type="button"
               onClick={() => setExportMenuOpen((v) => !v)}
@@ -303,6 +306,7 @@ export default function App() {
                 ))}
               </div>
             )}
+            </div>
           </div>
         </header>
 
